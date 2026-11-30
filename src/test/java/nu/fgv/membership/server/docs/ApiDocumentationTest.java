@@ -156,7 +156,7 @@ class ApiDocumentationTest {
 
     @Test
     void personalLinkPage() throws Exception {
-        when(personal.page("t".repeat(43))).thenReturn(java.util.Optional.of(new PersonalLinkService.Page("FGV27K7QX", 200, 0, PaymentStatus.OPEN, List.of(2027),
+        when(personal.page("t".repeat(43))).thenReturn(java.util.Optional.of(new PersonalLinkService.Page("FGV27K7QX", 200, 0, PaymentStatus.OPEN, List.of(2027), null,
                 "123 456 78 90", "123-4567", null, "swish://payment?data=...", "data:image/png;base64,...", false)));
 
         mvc(personalController()).perform(get("/api/personal/{token}", "t".repeat(43))).andExpect(status().isOk())
@@ -166,6 +166,7 @@ class ApiDocumentationTest {
                                 fieldWithPath("paid").description("How much has been paid so far"),
                                 fieldWithPath("status").description("`OPEN`, `REPORTED`, `MATCHED` or `CANCELLED`"),
                                 fieldWithPath("years[]").description("The years the request pays for"),
+                                fieldWithPath("lifetimeFrom").description("The first year of the life membership the request pays for; null when it is not one").optional(),
                                 fieldWithPath("swishNumber").description("FGV's Swish number").optional(),
                                 fieldWithPath("bankgiro").description("FGV's bankgiro").optional(),
                                 fieldWithPath("bankAccount").description("A bank account for direct transfers, if one is used").optional(),

@@ -572,6 +572,13 @@ public class PaymentService {
     }
 
     /**
+     * @return the first year of the life membership the request pays for, if it pays for one
+     */
+    public java.util.Optional<Integer> lifetimeFromOf(final PaymentRequest request) {
+        return view(request, null).memberships().stream().filter(PaymentView.Item::lifetime).map(PaymentView.Item::year).findFirst();
+    }
+
+    /**
      * @return the people a request's memberships are for, by name
      */
     @Transactional(readOnly = true)

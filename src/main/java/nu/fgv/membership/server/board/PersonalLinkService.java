@@ -53,8 +53,10 @@ public class PersonalLinkService {
 
     /**
      * What the page of a personal link shows, and nothing more.
+     *
+     * @param lifetimeFrom the first year of the life membership paid for, or null when it is not one
      */
-    public record Page(String reference, int amount, int paid, PaymentStatus status, List<Integer> years,
+    public record Page(String reference, int amount, int paid, PaymentStatus status, List<Integer> years, Integer lifetimeFrom,
                        String swishNumber, String bankgiro, String bankAccount,
                        String swishLink, String qr, boolean optedOut) {
     }
@@ -104,7 +106,7 @@ public class PersonalLinkService {
             final boolean open = request.isPayable();
 
             return new Page(request.getReference(), request.getAmount(), request.getAmount() - payments.remaining(request), request.getStatus(),
-                    payments.yearsOf(request), properties.swishNumber(), properties.bankgiro(), properties.bankAccount(),
+                    payments.yearsOf(request), payments.lifetimeFromOf(request).orElse(null), properties.swishNumber(), properties.bankgiro(), properties.bankAccount(),
                     open ? swish.link(payments.remaining(request), request.getReference()) : null,
                     open ? swish.qr(payments.remaining(request), request.getReference()) : null, request.getSpexareId() != null && optOuts.existsById(request.getSpexareId()));
         });
