@@ -76,7 +76,7 @@ class GlobalExceptionResolverTest {
     @Test
     void a_refusal_is_forbidden_in_the_language_asked_for() {
         assertThat(resolve(new AccessDeniedException("no"), Locale.ENGLISH).getMessage()).isEqualTo("You are not allowed to do that.");
-        assertThat(resolve(new AccessDeniedException("no"), Locale.forLanguageTag("sv")).getMessage()).isEqualTo("Du får inte göra det.");
+        assertThat(resolve(new AccessDeniedException("no"), Locale.forLanguageTag("sv")).getMessage()).isEqualTo("Du har inte behörighet att göra det.");
         assertThat(resolve(new AccessDeniedException("no"), null).getErrorType()).isEqualTo(ErrorType.FORBIDDEN);
     }
 
@@ -97,6 +97,6 @@ class GlobalExceptionResolverTest {
                 Locale.forLanguageTag("sv"));
 
         assertThat(refused.getErrorType()).isEqualTo(ErrorType.BAD_REQUEST);
-        assertThat(refused.getMessage()).contains("nekade").doesNotContain("otillgängligt").doesNotContain("already exists");
+        assertThat(refused.getMessage()).contains("godtog inte").doesNotContain("går inte att nå").doesNotContain("already exists");
     }
 }
