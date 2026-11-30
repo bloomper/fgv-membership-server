@@ -48,8 +48,11 @@ public class Membership {
     @Column(nullable = false, length = 36, unique = true)
     private String id = UUID.randomUUID().toString();
 
-    @Column(name = "spexare_id", nullable = false, length = 36)
+    @Column(name = "spexare_id", length = 36)
     private String spexareId;
+
+    @Column(name = "account_id", length = 36)
+    private String accountId;
 
     @Column(nullable = false, length = 20)
     private String type = FGV;
@@ -90,7 +93,12 @@ public class Membership {
     }
 
     public Membership(final String spexareId, final String type, final int year, final Instant now) {
-        this.spexareId = spexareId;
+        this(Holder.spexare(spexareId), type, year, now);
+    }
+
+    public Membership(final Holder holder, final String type, final int year, final Instant now) {
+        this.spexareId = holder.spexareId();
+        this.accountId = holder.accountId();
         this.type = type;
         this.year = year;
         this.status = MembershipStatus.PENDING;
@@ -108,6 +116,15 @@ public class Membership {
         this.status = status;
         this.how = how;
         this.note = note;
+        this.updatedAt = now;
+    }
+
+    /**
+     * The account that held the membership is linked to a spexare, which holds it from now on (spec 4.2).
+     */
+    public void moveToSpexare(final String spexareId, final Instant now) {
+        this.spexareId = spexareId;
+        this.accountId = null;
         this.updatedAt = now;
     }
 
@@ -142,6 +159,13 @@ public class Membership {
 
     public String getSpexareId() {
         return spexareId;
+    }
+
+    /**
+     * @return the account that holds the membership, or null when a spexare does
+     */
+    public String getAccountId() {
+        return accountId;
     }
 
     public String getType() {

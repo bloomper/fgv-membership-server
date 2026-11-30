@@ -36,6 +36,8 @@ public interface PaymentRequestRepository extends JpaRepository<PaymentRequest, 
 
     List<PaymentRequest> findBySpexareIdOrderByCreatedAtDesc(String spexareId);
 
+    List<PaymentRequest> findByAccountIdOrderByCreatedAtDesc(String accountId);
+
     /**
      * The latest request that another application made with its own key.
      */

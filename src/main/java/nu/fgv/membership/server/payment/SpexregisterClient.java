@@ -36,6 +36,12 @@ public interface SpexregisterClient {
     List<Spexare> byIds(List<String> ids);
 
     /**
+     * @param userIds Keycloak subjects, at most 2000
+     * @return the spexare each user is linked to, by user; users without one are left out
+     */
+    java.util.Map<String, String> linksOf(List<String> userIds);
+
+    /**
      * @return the spexare with this email address, if there is exactly one
      */
     Optional<Spexare> byEmail(String email);

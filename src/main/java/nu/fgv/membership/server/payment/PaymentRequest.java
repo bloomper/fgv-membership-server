@@ -27,6 +27,7 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.Table;
+import nu.fgv.membership.server.membership.Holder;
 
 import java.time.Instant;
 import java.util.LinkedHashSet;
@@ -55,6 +56,9 @@ public class PaymentRequest {
 
     @Column(name = "spexare_id", length = 36)
     private String spexareId;
+
+    @Column(name = "account_id", length = 36)
+    private String accountId;
 
     @Column(name = "payer_label", length = 200)
     private String payerLabel;
@@ -101,6 +105,15 @@ public class PaymentRequest {
     protected PaymentRequest() {
     }
 
+    /**
+     * A request held by a spexare or, for a support membership, by an account (spec 4.3).
+     */
+    public PaymentRequest(final String reference, final Holder holder, final int amount, final String createdBy,
+                          final Set<String> membershipIds, final Instant now) {
+        this(reference, holder.spexareId(), amount, createdBy, membershipIds, now);
+        this.accountId = holder.accountId();
+    }
+
     public PaymentRequest(final String reference, final String spexareId, final int amount, final String createdBy,
                           final Set<String> membershipIds, final Instant now) {
         this.reference = reference;
@@ -116,7 +129,7 @@ public class PaymentRequest {
      */
     public static PaymentRequest forRevival(final String reference, final String payerLabel, final int amount, final String createdBy,
                                             final Set<String> membershipIds, final Instant now) {
-        final PaymentRequest request = new PaymentRequest(reference, null, amount, createdBy, membershipIds, now);
+        final PaymentRequest request = new PaymentRequest(reference, (String) null, amount, createdBy, membershipIds, now);
 
         request.payerLabel = payerLabel;
         return request;
@@ -201,6 +214,28 @@ public class PaymentRequest {
 
     public String getReference() {
         return reference;
+    }
+
+    /**
+     * @return the account that holds the request, or null when a spexare does or a revival pays
+     */
+    public String getAccountId() {
+        return accountId;
+    }
+
+    /**
+     * @return who holds the request, or null for a revival's
+     */
+    public Holder getHolder() {
+        return spexareId == null && accountId == null ? null : new Holder(spexareId, accountId);
+    }
+
+    /**
+     * The account that held the request is linked to a spexare (spec 4.2).
+     */
+    public void moveToSpexare(final String spexareId) {
+        this.spexareId = spexareId;
+        this.accountId = null;
     }
 
     public String getSpexareId() {

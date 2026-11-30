@@ -45,6 +45,13 @@ public class PaymentSettings {
     public static final String PAYEE_NAME = "payment.payee-name";
     public static final String REMINDER_DAYS = "payment.reminder-days";
     public static final String NOTIFY_RECIPIENTS = "notify.recipients";
+    public static final String PAYMENT_DEADLINE = "accounts.payment-deadline";
+    public static final String WARNING_DAYS = "accounts.warning-days";
+    /**
+     * Accounts without a membership for the year are disabled from this day (spec 5.14)
+     */
+    public static final java.time.MonthDay DEFAULT_PAYMENT_DEADLINE = java.time.MonthDay.of(3, 31);
+    public static final int DEFAULT_WARNING_DAYS = 14;
 
     private final PaymentProperties defaults;
     private final AppSettingRepository stored;
@@ -75,9 +82,11 @@ public class PaymentSettings {
      * @param payeeName    the payee's name
      * @param reminderDays days an open request waits before the payer is reminded once
      * @param recipients   who is emailed about payments and new registrations
+     * @param paymentDeadline the day each year from which accounts without a membership are disabled, as {@code --MM-dd}
+     * @param warningDays  how many days before the deadline they are warned
      */
     public record Values(String swishNumber, String bankgiro, String bankAccount, String payeeName, int reminderDays,
-                         List<String> recipients) {
+                         List<String> recipients, String paymentDeadline, int warningDays) {
     }
 
     public String swishNumber() {
@@ -109,6 +118,45 @@ public class PaymentSettings {
     }
 
     /**
+     * @return the day each year from which accounts without a membership that counts are disabled (spec 5.14)
+     */
+    public java.time.MonthDay paymentDeadline() {
+        return get(PAYMENT_DEADLINE).map(java.time.MonthDay::parse).orElse(DEFAULT_PAYMENT_DEADLINE);
+    }
+
+    /**
+     * @return how many days before the payment deadline the warning is sent
+     */
+    public int warningDays() {
+        return get(WARNING_DAYS).map(Integer::parseInt).orElse(DEFAULT_WARNING_DAYS);
+    }
+
+    /**
+     * @param deadline    the payment deadline, as {@code --MM-dd} or {@code MM-dd}; null or empty for the default
+     * @param warningDays 1 to 90; null for the default
+     */
+    @Transactional
+    public Values saveAccountRule(final String deadline, final Integer warningDays) {
+        if (deadline != null && !deadline.isBlank()) {
+            final String value = deadline.strip().startsWith("--") ? deadline.strip() : "--" + deadline.strip();
+
+            try {
+                java.time.MonthDay.parse(value);
+            } catch (final java.time.format.DateTimeParseException e) {
+                throw new IllegalArgumentException(deadline + " is not a day and month (MM-dd)");
+            }
+            put(PAYMENT_DEADLINE, value);
+        } else {
+            put(PAYMENT_DEADLINE, null);
+        }
+        if (warningDays != null && (warningDays < 1 || warningDays > 90)) {
+            throw new IllegalArgumentException("Warn 1 to 90 days before the deadline");
+        }
+        put(WARNING_DAYS, warningDays == null ? null : String.valueOf(warningDays));
+        return values();
+    }
+
+    /**
      * @return who is emailed about payments; the people who register are the same
      */
     public List<String> notifyRecipients() {
@@ -117,7 +165,8 @@ public class PaymentSettings {
 
     @Transactional(readOnly = true)
     public Values values() {
-        return new Values(swishNumber(), bankgiro(), bankAccount(), payeeName(), Math.toIntExact(reminderAfter().toDays()), notifyRecipients());
+        return new Values(swishNumber(), bankgiro(), bankAccount(), payeeName(), Math.toIntExact(reminderAfter().toDays()), notifyRecipients(),
+                paymentDeadline().toString(), warningDays());
     }
 
     /**

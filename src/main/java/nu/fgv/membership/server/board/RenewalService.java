@@ -114,7 +114,8 @@ public class RenewalService {
     public List<String> group(final int year) {
         return jdbc.sql("""
                         SELECT DISTINCT m.spexare_id FROM membership m
-                        WHERE m.type = 'FGV' AND m.status IN ('PAID', 'WAIVED') AND m.membership_year = :last AND m.family_id IS NULL AND NOT m.support
+                        WHERE m.type = 'FGV' AND m.spexare_id IS NOT NULL AND m.status IN ('PAID', 'WAIVED') AND m.membership_year = :last
+                          AND m.family_id IS NULL AND NOT m.support
                           AND NOT EXISTS (SELECT 1 FROM membership l WHERE l.spexare_id = m.spexare_id AND l.type = m.type AND l.lifetime
                                           AND l.status IN ('PAID', 'WAIVED') AND l.membership_year <= :last)
                           AND NOT EXISTS (SELECT 1 FROM membership n WHERE n.spexare_id = m.spexare_id AND n.type = m.type AND n.membership_year = :year

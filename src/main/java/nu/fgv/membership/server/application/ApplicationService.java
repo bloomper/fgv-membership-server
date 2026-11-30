@@ -20,6 +20,7 @@ import nu.fgv.membership.server.keycloak.KeycloakAdmin;
 import nu.fgv.membership.server.keycloak.KeycloakUser;
 import nu.fgv.membership.server.mail.Mailer;
 import nu.fgv.membership.server.membership.MembershipRepository;
+import nu.fgv.membership.server.payment.PaymentService;
 import nu.fgv.membership.server.payment.Spexare;
 import nu.fgv.membership.server.payment.SpexregisterClient;
 import org.slf4j.Logger;
@@ -54,18 +55,20 @@ public class ApplicationService {
     private final KeycloakAdmin keycloak;
     private final SpexregisterClient spexregister;
     private final MembershipRepository memberships;
+    private final PaymentService payments;
     private final Mailer mailer;
     private final Clock clock;
     private final String webUrl;
 
     @SuppressWarnings("java:S107")
     public ApplicationService(final ApplicationRepository applications, final KeycloakAdmin keycloak, final SpexregisterClient spexregister,
-                              final MembershipRepository memberships, final Mailer mailer, final Clock clock,
+                              final MembershipRepository memberships, final PaymentService payments, final Mailer mailer, final Clock clock,
                               @Value("${membership.web-url}") final String webUrl) {
         this.applications = applications;
         this.keycloak = keycloak;
         this.spexregister = spexregister;
         this.memberships = memberships;
+        this.payments = payments;
         this.mailer = mailer;
         this.clock = clock;
         this.webUrl = webUrl;
@@ -130,6 +133,7 @@ public class ApplicationService {
                 user.lastName() == null || user.lastName().isBlank() ? "-" : user.lastName(), user.email()).id();
 
         spexregister.link(application.getUserId(), spexare);
+        payments.moveToSpexare(application.getUserId(), spexare);
         application.accept(actor, spexare, clock.instant());
         send(user, "mail.application.accepted.subject", "mail.application.accepted.body", webUrl + "/membership");
         return item(application, user.email());

@@ -146,6 +146,14 @@ public class AccessService {
         return !keycloak.isMemberOfGroup(user.id(), properties.keycloak().pendingGroup());
     }
 
+    /**
+     * Emails the user the approval message naming the applications they can now use, after their access was given with
+     * no email per application (the default access of a membership, spec 5.12).
+     */
+    public void notifyApproved(final String userId) {
+        keycloak.findUser(userId).ifPresent(user -> mails.approved(user, applicationsWithAccess(userId)));
+    }
+
     private void afterGrant(final KeycloakUser user, final boolean wasApproved, final ApplicationCatalog.Entry entry, final boolean notify) {
         if (!wasApproved) {
             keycloak.leaveGroup(user.id(), properties.keycloak().pendingGroup());

@@ -67,6 +67,23 @@ public class PaymentMails {
     }
 
     /**
+     * Tells the administrators that a new account got the default access of its membership (spec 5.12).
+     *
+     * @param name  who, by name
+     * @param years what the membership is for
+     */
+    public void newMemberNotice(final String name, final String years) {
+        for (final String recipient : properties.notifyRecipients()) {
+            try {
+                mailer.send(recipient, mailer.text(LOCALE, "mail.payment.admin.new_member.subject", name),
+                        mailer.text(LOCALE, "mail.payment.admin.new_member.body", name, years, webUrl + "/admin/users"));
+            } catch (final MailException e) {
+                log.error("Could not tell {} that {} got access", recipient, name, e);
+            }
+        }
+    }
+
+    /**
      * Tells the administrators that a payment was made or reported, whether by "I have paid" or from the shop.
      *
      * @param payer     who paid, by name
@@ -112,6 +129,24 @@ public class PaymentMails {
     public boolean paymentLink(final Spexare spexare, final PaymentView request, final String link) {
         return sendLink(spexare, mailer.text(LOCALE, "mail.link.subject"), mailer.text(LOCALE, "mail.link.body", request.amount(), request.reference(), link,
                 request.memberships().stream().map(item -> String.valueOf(item.year())).reduce((a, b) -> a + ", " + b).orElse("")));
+    }
+
+    /**
+     * The account will be disabled on the payment deadline unless the year is paid (spec 5.14).
+     *
+     * @param deadline the day it is disabled, as text
+     */
+    public boolean unpaidWarning(final Spexare spexare, final PaymentView request, final String link, final String deadline, final int year) {
+        return sendLink(spexare, mailer.text(LOCALE, "mail.unpaid.warning.subject", String.valueOf(year)),
+                mailer.text(LOCALE, "mail.unpaid.warning.body", String.valueOf(year), deadline) + "\n\n" + renewalDetails(request.amount(), request.reference(), link));
+    }
+
+    /**
+     * The account was disabled because the year is not paid; paying enables it again (spec 5.14).
+     */
+    public boolean unpaidDisabled(final Spexare spexare, final PaymentView request, final String link, final int year) {
+        return sendLink(spexare, mailer.text(LOCALE, "mail.unpaid.disabled.subject"),
+                mailer.text(LOCALE, "mail.unpaid.disabled.body", String.valueOf(year)) + "\n\n" + renewalDetails(request.amount(), request.reference(), link));
     }
 
     /**

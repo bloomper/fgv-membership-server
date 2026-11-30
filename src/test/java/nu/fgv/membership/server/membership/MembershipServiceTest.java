@@ -63,6 +63,46 @@ class MembershipServiceTest {
     }
 
     @Test
+    void anAccountsMembershipIsNeverInTheFeed() {
+        when(memberships.findByAccountIdAndTypeAndYear(any(), any(), org.mockito.ArgumentMatchers.anyInt())).thenReturn(Optional.empty());
+
+        final Membership membership = service.record(Holder.account("user-1"), "FGV", 2026, false, MembershipStatus.PAID, MembershipHow.SWISH, null);
+
+        assertThat(membership.getSpexareId()).isNull();
+        assertThat(membership.getAccountId()).isEqualTo("user-1");
+        verify(changes, never()).save(any());
+        verify(events, never()).publishEvent(any(MembershipsChanged.class));
+        // It counts, so an account waiting for it can get its access (spec 5.12)
+        verify(events).publishEvent(new MembershipStartedToCount(membership.getId()));
+    }
+
+    @Test
+    void linkingAnAccountMovesWhatItHoldsToTheSpexareAndPutsWhatCountsInTheFeed() {
+        final Membership paid = new Membership(Holder.account("user-1"), "FGV", 2026, clock.instant());
+        final Membership pending = new Membership(Holder.account("user-1"), "FGV", 2027, clock.instant());
+        final Membership clash = new Membership(Holder.account("user-1"), "FGV", 2025, clock.instant());
+
+        paid.update(false, MembershipStatus.PAID, MembershipHow.SWISH, null, clock.instant());
+        pending.update(false, MembershipStatus.PENDING, null, null, clock.instant());
+        when(memberships.findByAccountId("user-1")).thenReturn(java.util.List.of(paid, pending, clash));
+        when(memberships.findBySpexareIdAndTypeAndYear(SPEXARE, "FGV", 2025)).thenReturn(Optional.of(new Membership(SPEXARE, "FGV", 2025, clock.instant())));
+
+        assertThat(service.moveToSpexare("user-1", SPEXARE)).isEqualTo(2);
+
+        assertThat(paid.getSpexareId()).isEqualTo(SPEXARE);
+        assertThat(paid.getAccountId()).isNull();
+        assertThat(pending.getSpexareId()).isEqualTo(SPEXARE);
+        // The spexare has 2025 already: nothing is merged by guessing
+        assertThat(clash.getAccountId()).isEqualTo("user-1");
+
+        final ArgumentCaptor<MembershipChange> change = ArgumentCaptor.forClass(MembershipChange.class);
+
+        verify(changes).save(change.capture());
+        assertThat(change.getValue().getKind()).isEqualTo(ChangeKind.UPSERT);
+        assertThat(change.getValue().getYear()).isEqualTo(2026);
+    }
+
+    @Test
     void aMembershipThatDoesNotCountYetIsNotInTheFeed() {
         service.record(SPEXARE, "FGV", 2026, false, MembershipStatus.REPORTED, null, null);
 

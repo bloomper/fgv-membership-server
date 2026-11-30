@@ -33,6 +33,8 @@ import java.util.Optional;
 @Component
 public class RestSpexregisterClient implements SpexregisterClient {
 
+    private static final int LINK_BATCH = 2_000;
+
     private static final String FOR_USER = "query($u: ID!) { medlemskapSpexareForUser(userId: $u) { id firstName lastName email } }";
     private static final String BY_IDS = "query($ids: [ID!]!) { medlemskapSpexareByIds(ids: $ids) { id firstName lastName email } }";
 
@@ -98,6 +100,20 @@ public class RestSpexregisterClient implements SpexregisterClient {
             throw new IllegalStateException("Spexregister answered with errors: " + response.getErrors());
         }
         return response.field("medlemskapSpexareCreate").toEntity(Spexare.class);
+    }
+
+    private record UserLink(String userId, String spexareId) {
+    }
+
+    @Override
+    public java.util.Map<String, String> linksOf(final List<String> userIds) {
+        final java.util.Map<String, String> links = new java.util.HashMap<>();
+
+        for (int i = 0; i < userIds.size(); i += LINK_BATCH) {
+            execute("query($u: [ID!]!) { medlemskapUserLinks(userIds: $u) { userId spexareId } }", "u", userIds.subList(i, Math.min(userIds.size(), i + LINK_BATCH)))
+                    .field("medlemskapUserLinks").toEntityList(UserLink.class).forEach(link -> links.put(link.userId(), link.spexareId()));
+        }
+        return links;
     }
 
     private ClientGraphQlResponse execute(final String document, final String variable, final Object value) {

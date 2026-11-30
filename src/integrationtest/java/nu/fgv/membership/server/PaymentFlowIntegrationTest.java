@@ -118,14 +118,32 @@ class PaymentFlowIntegrationTest extends AbstractPaymentIntegrationTest {
     }
 
     @Test
-    void aSupportMembershipIsMarkedAsOne() {
-        final String request = requestPayment(createFee("SUPPORT", YEAR, 100));
+    void aSupportMembershipIsHeldByAnAccountThatIsNotASpexareAndNeverReachesSpexregister() {
+        final String fee = createFee("SUPPORT", YEAR, 100);
 
+        // A spexare pays a full fee: support is for those who are not spexare (spec 4.2)
+        graphQl(userToken(MEMBER)).document("mutation($fees: [ID!]!) { requestPayment(feeLevelIds: $fees) { id } }").variable("fees", java.util.List.of(fee))
+                .execute().errors().satisfy(errors -> assertThat(errors).isNotEmpty());
+
+        spexregister("medlemskapSpexareForUser", "{\"medlemskapSpexareForUser\":null}");
+
+        final String request = requestPayment(fee);
+
+        graphQl(userToken(MEMBER)).document("{ myMembership { linked memberships { year status } requests { id spexareId } } }").execute().errors().verify()
+                .path("myMembership.linked").entity(Boolean.class).isEqualTo(false)
+                .path("myMembership.memberships[0].status").entity(String.class).isEqualTo("PENDING")
+                .path("myMembership.requests[0].id").entity(String.class).isEqualTo(request);
         record(request, 100);
 
         assertThat(jdbcClient.sql("SELECT support FROM membership").query(Boolean.class).single()).isTrue();
-        graphQl(userToken(BOARD)).document("query($y: Int!) { members(year: $y) { support family } }").variable("y", YEAR).execute().errors().verify()
-                .path("members[0].support").entity(Boolean.class).isEqualTo(true);
+        assertThat(jdbcClient.sql("SELECT account_id FROM membership").query(String.class).single()).isEqualTo(userId(MEMBER));
+        assertThat(jdbcClient.sql("SELECT COUNT(*) FROM membership WHERE spexare_id IS NOT NULL").query(Long.class).single()).isZero();
+        assertThat(jdbcClient.sql("SELECT COUNT(*) FROM membership_change").query(Long.class).single()).isZero();
+        graphQl(userToken(BOARD)).document("query($y: Int!) { members(year: $y) { support spexareId accountId name } }").variable("y", YEAR).execute().errors().verify()
+                .path("members[0].support").entity(Boolean.class).isEqualTo(true)
+                .path("members[0].spexareId").valueIsNull()
+                .path("members[0].accountId").entity(String.class).isEqualTo(userId(MEMBER))
+                .path("members[0].name").entity(String.class).satisfies(name -> assertThat(name).isNotBlank());
     }
 
     @Test

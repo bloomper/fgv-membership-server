@@ -16,6 +16,7 @@
 
 package nu.fgv.membership.server.payment;
 
+import nu.fgv.membership.server.membership.Holder;
 import nu.fgv.membership.server.membership.Membership;
 import nu.fgv.membership.server.membership.MembershipHow;
 import nu.fgv.membership.server.membership.MembershipRepository;
@@ -63,6 +64,7 @@ class PaymentServiceTest {
     private final MembershipRepository membershipRepository = mock(MembershipRepository.class);
     private final SpexregisterClient spexregister = mock(SpexregisterClient.class);
     private final PaymentMails mails = mock(PaymentMails.class);
+    private final nu.fgv.membership.server.keycloak.KeycloakAdmin keycloak = mock(nu.fgv.membership.server.keycloak.KeycloakAdmin.class);
     private final PaymentSettings properties = PaymentSettings.fixed(new PaymentProperties("123 456 78 90", "1234-5, 678 901 234-5", "FGV",
             "http://qr.test", Duration.ofDays(3), "FGV"), List.of());
     private final Spexare spexare = new Spexare(SPEXARE, "Greta", "Garbo", "greta@example.org");
@@ -74,7 +76,8 @@ class PaymentServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new PaymentService(requests, payments, fees, membershipService, membershipRepository, spexregister, mails, properties, clock);
+        service = new PaymentService(requests, payments, fees, membershipService, membershipRepository, spexregister, mails, properties,
+                new HolderContacts(spexregister, keycloak), clock);
         ordinary2026 = fee(2026, false, "Ordinarie", 200);
         ordinary2027 = fee(2027, false, "Ordinarie", 200);
         life = fee(null, true, "Livstid", 2000);
@@ -96,9 +99,11 @@ class PaymentServiceTest {
         when(requests.findById(anyString())).thenAnswer(call -> Optional.ofNullable(stored.get(call.<String>getArgument(0))));
         when(membershipRepository.findById(anyString())).thenAnswer(call -> Optional.ofNullable(memberships.get(call.<String>getArgument(0))));
         when(membershipRepository.findBySpexareId(SPEXARE)).thenAnswer(call -> new ArrayList<>(memberships.values()));
-        when(membershipService.record(anyString(), anyString(), org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyBoolean(), any(), any(), any()))
+        when(membershipRepository.findByHolder(any(Holder.class))).thenAnswer(call -> new ArrayList<>(memberships.values().stream()
+                .filter(m -> Holder.of(m).equals(call.getArgument(0))).toList()));
+        when(membershipService.record(any(Holder.class), anyString(), org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyBoolean(), any(), any(), any()))
                 .thenAnswer(call -> {
-                    final Membership membership = new Membership(call.getArgument(0), call.getArgument(1), call.getArgument(2), clock.instant());
+                    final Membership membership = new Membership(call.<Holder>getArgument(0), call.getArgument(1), call.getArgument(2), clock.instant());
 
                     membership.update(call.getArgument(3), call.getArgument(4), call.getArgument(5), call.getArgument(6), clock.instant());
                     memberships.put(membership.getId(), membership);
@@ -178,8 +183,8 @@ class PaymentServiceTest {
     }
 
     @Test
-    void aUserWithoutASpexareCannotPay() {
-        assertThatThrownBy(() -> service.request("stranger", List.of(ordinary2026.getId()))).isInstanceOf(PaymentService.NoSpexareException.class);
+    void aUserWithoutASpexareCannotPayAStandardFee() {
+        assertThatThrownBy(() -> service.request("stranger", List.of(ordinary2026.getId()))).isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test
@@ -483,7 +488,7 @@ class PaymentServiceTest {
         final Membership paid = new Membership("sp-b", "FGV", 2026, clock.instant());
 
         paid.update(false, MembershipStatus.PAID, MembershipHow.SWISH, null, clock.instant());
-        when(membershipRepository.findBySpexareId("sp-b")).thenReturn(List.of(paid));
+        when(membershipRepository.findByHolder(Holder.spexare("sp-b"))).thenReturn(List.of(paid));
 
         assertThatThrownBy(() -> service.request(SPEXARE, USER, List.of(family.getId()), null, List.of("sp-b"))).isInstanceOf(IllegalArgumentException.class);
     }
@@ -531,19 +536,55 @@ class PaymentServiceTest {
         assertThat(feeService.available(2026)).containsExactly(life, ordinary2026);
     }
 
-    @Test
-    void aSupportFeeMakesASupportMembershipForOnePerson() {
+    private FeeLevel supportFee() {
         final FeeLevel support = new FeeLevel("FGV", 2026, FeeKind.SUPPORT, "Stöd", "Support", 100, clock.instant());
 
         feeLevels.put(support.getId(), support);
         when(fees.findById(support.getId())).thenReturn(Optional.of(support));
+        return support;
+    }
 
-        final PaymentView view = service.request(USER, List.of(support.getId()));
+    @Test
+    void anAccountWithoutASpexareHoldsItsSupportMembershipAndItsRequest() {
+        final FeeLevel support = supportFee();
+
+        final PaymentView view = service.request("stranger", List.of(support.getId()));
 
         assertThat(view.amount()).isEqualTo(100);
         assertThat(view.family()).isFalse();
-        assertThat(memberships.values()).singleElement().satisfies(m -> assertThat(m.isSupport()).isTrue());
-        assertThat(view.memberships()).hasSize(1);
+        assertThat(view.spexareId()).isNull();
+        assertThat(memberships.values()).singleElement().satisfies(m -> {
+            assertThat(m.isSupport()).isTrue();
+            assertThat(m.getSpexareId()).isNull();
+            assertThat(m.getAccountId()).isEqualTo("stranger");
+        });
+        assertThat(stored.get(view.id()).getHolder()).isEqualTo(Holder.account("stranger"));
+    }
+
+    @Test
+    void theKindFollowsTheHolderSoASpexareCannotPaySupportAndAnAccountOnlySupport() {
+        final FeeLevel support = supportFee();
+
+        assertThatThrownBy(() -> service.request(USER, List.of(support.getId()))).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.request("stranger", List.of(ordinary2026.getId()))).isInstanceOf(IllegalArgumentException.class);
+        assertThat(memberships).isEmpty();
+    }
+
+    @Test
+    void anAccountReportsAndGetsAReceiptToTheAddressInKeycloak() {
+        final FeeLevel support = supportFee();
+        final var account = new nu.fgv.membership.server.keycloak.KeycloakUser("stranger", "s@example.org", "s@example.org", "Stina", "Stöd",
+                true, true, null, null);
+
+        when(keycloak.findUser("stranger")).thenReturn(Optional.of(account));
+
+        final PaymentView view = service.request("stranger", List.of(support.getId()));
+
+        service.report("stranger", view.id(), null);
+        assertThatThrownBy(() -> service.report(USER, view.id(), null)).isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+        service.recordPayment("treasurer", view.id(), LocalDate.of(2026, 11, 26), 100, PaymentHow.SWISH, null);
+
+        verify(mails).receipt(eq(new Spexare("stranger", "Stina", "Stöd", "s@example.org")), any());
     }
 
     @Test

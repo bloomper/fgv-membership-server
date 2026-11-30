@@ -62,7 +62,7 @@ public class ExternalLookupService {
 
     /**
      * @param spexare whether the address is on a spexare in Spexregister
-     * @param member  whether that spexare is a member for the year
+     * @param member  whether the spexare, or the account for a support member, is a member for the year
      * @param active  what the membership is, when they are a member
      */
     public record Result(String email, int year, Account account, boolean spexare, boolean member, Active active) {
@@ -94,7 +94,13 @@ public class ExternalLookupService {
         final int asked = year == null ? LocalDate.now(clock.withZone(ZONE)).getYear() : year;
         final Optional<KeycloakUser> user = keycloak.findUserByEmail(address);
         final Optional<Spexare> spexare = spexregister.byEmail(address);
-        final Optional<Membership> active = spexare.flatMap(person -> memberships.findBySpexareId(person.id()).stream()
+        final java.util.List<Membership> held = new java.util.ArrayList<>();
+
+        spexare.ifPresent(person -> held.addAll(memberships.findBySpexareId(person.id())));
+        // Someone who is not a spexare holds support memberships with their account (spec 4.2)
+        user.ifPresent(account -> held.addAll(memberships.findByAccountId(account.id())));
+
+        final Optional<Membership> active = Optional.of(held).flatMap(all -> all.stream()
                 .filter(m -> m.getType().equals(Membership.FGV) && m.counts() && (m.getYear() == asked || m.isLifetime() && m.getYear() <= asked))
                 .max(Comparator.comparing(Membership::isLifetime).thenComparing(Membership::getYear)));
 

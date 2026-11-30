@@ -16,6 +16,7 @@
 
 package nu.fgv.membership.server.admin;
 
+import nu.fgv.membership.server.account.AccountRuleService;
 import nu.fgv.membership.server.access.AccessService;
 import nu.fgv.membership.server.access.ApplicationAccess;
 import nu.fgv.membership.server.access.ApplicationCatalog;
@@ -54,15 +55,18 @@ public class UserAdminGraphqlApi {
     private final KeycloakAdmin keycloak;
     private final RegistrationService registration;
     private final MembershipProperties properties;
+    private final AccountRuleService accounts;
 
     public UserAdminGraphqlApi(final UserAdminService users, final AccessService access, final ApplicationCatalog catalog,
-                               final KeycloakAdmin keycloak, final RegistrationService registration, final MembershipProperties properties) {
+                               final KeycloakAdmin keycloak, final RegistrationService registration, final MembershipProperties properties,
+                               final AccountRuleService accounts) {
         this.users = users;
         this.access = access;
         this.catalog = catalog;
         this.keycloak = keycloak;
         this.registration = registration;
         this.properties = properties;
+        this.accounts = accounts;
     }
 
     @QueryMapping
@@ -85,6 +89,10 @@ public class UserAdminGraphqlApi {
     @MutationMapping
     public AccountUser setUserEnabled(@AuthenticationPrincipal final Jwt actor, @Argument final String id, @Argument final boolean enabled) {
         access.setEnabled(actor.getSubject(), id, enabled);
+        if (enabled) {
+            // Not paid for: it stays open until the end of the year (spec 5.14)
+            accounts.activatedByHand(actor.getSubject(), id);
+        }
         return users.get(id);
     }
 

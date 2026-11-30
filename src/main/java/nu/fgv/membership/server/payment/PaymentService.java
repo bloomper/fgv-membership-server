@@ -16,6 +16,7 @@
 
 package nu.fgv.membership.server.payment;
 
+import nu.fgv.membership.server.membership.Holder;
 import nu.fgv.membership.server.membership.Membership;
 import nu.fgv.membership.server.membership.MembershipHow;
 import nu.fgv.membership.server.membership.MembershipRepository;
@@ -59,13 +60,14 @@ public class PaymentService {
     private final SpexregisterClient spexregister;
     private final PaymentMails mails;
     private final PaymentSettings properties;
+    private final HolderContacts contacts;
     private final Clock clock;
 
     @SuppressWarnings("java:S107")
     public PaymentService(final PaymentRequestRepository requests, final PaymentRepository payments, final FeeLevelRepository fees,
                           final MembershipService memberships, final MembershipRepository membershipRepository,
                           final SpexregisterClient spexregister, final PaymentMails mails, final PaymentSettings properties,
-                          final Clock clock) {
+                          final HolderContacts contacts, final Clock clock) {
         this.requests = requests;
         this.payments = payments;
         this.fees = fees;
@@ -74,6 +76,7 @@ public class PaymentService {
         this.spexregister = spexregister;
         this.mails = mails;
         this.properties = properties;
+        this.contacts = contacts;
         this.clock = clock;
     }
 
@@ -84,6 +87,14 @@ public class PaymentService {
      */
     public Spexare spexareOf(final String userId) {
         return spexregister.forUser(userId).orElseThrow(NoSpexareException::new);
+    }
+
+    /**
+     * Who the user's memberships are held by: their spexare when the account is linked to one, otherwise the account
+     * itself, which may hold support memberships (spec 4.2).
+     */
+    public Holder holderOf(final String userId) {
+        return spexregister.forUser(userId).map(spexare -> Holder.spexare(spexare.id())).orElseGet(() -> Holder.account(userId));
     }
 
     public static class NoSpexareException extends RuntimeException {
@@ -97,7 +108,7 @@ public class PaymentService {
      */
     @Transactional
     public PaymentView request(final String userId, final List<String> feeLevelIds) {
-        return request(spexareOf(userId).id(), userId, feeLevelIds);
+        return request(holderOf(userId), userId, feeLevelIds, null, List.of());
     }
 
     static final int MAX_FAMILY = 10;
@@ -123,9 +134,21 @@ public class PaymentService {
     @Transactional
     public PaymentView request(final String spexareId, final String createdBy, final List<String> feeLevelIds, final String familyNote,
                                final List<String> familyMemberIds) {
+        return request(Holder.spexare(spexareId), createdBy, feeLevelIds, familyNote, familyMemberIds);
+    }
+
+    /**
+     * As {@link #request(String, String, List, String, List)}, for any holder. The kind follows the holder (spec 4.2): a
+     * spexare pays standard, family or life fees, an account only support fees.
+     */
+    @Transactional
+    public PaymentView request(final Holder holder, final String createdBy, final List<String> feeLevelIds, final String familyNote,
+                               final List<String> familyMemberIds) {
         if (feeLevelIds == null || feeLevelIds.isEmpty()) {
             throw new IllegalArgumentException("Pick at least one fee");
         }
+
+        final String spexareId = holder.spexareId();
 
         final int thisYear = Year.now(clock.withZone(ZONE)).getValue();
         final Set<String> membershipIds = new LinkedHashSet<>();
@@ -149,23 +172,24 @@ public class PaymentService {
                 throw new IllegalArgumentException("Pick one fee for each year");
             }
             lifetimeChosen |= level.isLifetime();
-            refuseIfMember(spexareId, level, year);
+            refuseKindForHolder(holder, level);
+            refuseIfMember(holder, level, year);
             if (level.isFamily()) {
                 family = true;
                 if (others.size() + 1 > MAX_FAMILY) {
                     throw new IllegalArgumentException("A family can have at most %d members".formatted(MAX_FAMILY));
                 }
-                others.forEach(other -> refuseIfMember(other, level, year));
+                others.forEach(other -> refuseIfMember(Holder.spexare(other), level, year));
             }
 
-            final Membership payer = memberships.record(spexareId, level.getType(), year, level.isLifetime(), MembershipStatus.PENDING, null, null);
+            final Membership payer = memberships.record(holder, level.getType(), year, level.isLifetime(), MembershipStatus.PENDING, null, null);
 
             membershipIds.add(payer.getId());
             payer.setSupport(level.isSupport());
             if (level.isFamily()) {
                 payer.setFamilyId(familyId);
                 for (final String other : others) {
-                    final Membership member = memberships.record(other, level.getType(), year, false, MembershipStatus.PENDING, null, null);
+                    final Membership member = memberships.record(Holder.spexare(other), level.getType(), year, false, MembershipStatus.PENDING, null, null);
 
                     member.setFamilyId(familyId);
                     membershipIds.add(member.getId());
@@ -174,7 +198,7 @@ public class PaymentService {
             total += level.getAmount();
         }
 
-        final PaymentRequest request = new PaymentRequest(newReference(thisYear), spexareId, total, createdBy, membershipIds, clock.instant());
+        final PaymentRequest request = new PaymentRequest(newReference(thisYear), holder, total, createdBy, membershipIds, clock.instant());
 
         if (family) {
             request.family(familyId, familyNote == null || familyNote.isBlank() ? null : familyNote.strip().substring(0, Math.min(500, familyNote.strip().length())));
@@ -182,8 +206,56 @@ public class PaymentService {
         return view(requests.save(request), null);
     }
 
-    private void refuseIfMember(final String spexareId, final FeeLevel level, final int year) {
-        if (membershipRepository.findBySpexareId(spexareId).stream().anyMatch(existing -> existing.getType().equals(level.getType())
+    /**
+     * @return the year a fee is for: its own, or this year for a life fee, which starts the year it is paid
+     */
+    public int yearOfFee(final String feeLevelId) {
+        final FeeLevel level = fees.findById(feeLevelId).orElseThrow(() -> new IllegalArgumentException("Unknown fee " + feeLevelId));
+
+        return level.isLifetime() ? Year.now(clock.withZone(ZONE)).getValue() : level.getYear();
+    }
+
+    /**
+     * A membership granted without a fee, for a holder, of the kind, year and period of a fee level: used when a new
+     * account is approved (spec 5.12).
+     */
+    @Transactional
+    public Membership waive(final Holder holder, final String feeLevelId, final String note) {
+        if (note == null || note.isBlank()) {
+            throw new IllegalArgumentException("A waiver needs a note saying why");
+        }
+
+        final FeeLevel level = fees.findById(feeLevelId).orElseThrow(() -> new IllegalArgumentException("Unknown fee " + feeLevelId));
+        final int year = level.isLifetime() ? Year.now(clock.withZone(ZONE)).getValue() : level.getYear();
+
+        refuseKindForHolder(holder, level);
+        if (level.isFamily()) {
+            throw new IllegalArgumentException("A family membership is paid for; it cannot be waived here");
+        }
+        refuseIfMember(holder, level, year);
+
+        final Membership membership = memberships.record(holder, level.getType(), year, level.isLifetime(), MembershipStatus.WAIVED,
+                MembershipHow.WAIVED, note.strip());
+
+        membership.setSupport(level.isSupport());
+        return membership;
+    }
+
+    /**
+     * @throws IllegalArgumentException when the fee is not for this kind of holder: a spexare pays standard, family or
+     *                                  life fees, an account only support fees (spec 4.2)
+     */
+    public static void refuseKindForHolder(final Holder holder, final FeeLevel level) {
+        if (holder.isSpexare() && level.isSupport()) {
+            throw new IllegalArgumentException("A spexare pays a standard, family or life fee; support memberships are for those who are not spexare");
+        }
+        if (!holder.isSpexare() && !level.isSupport()) {
+            throw new IllegalArgumentException("An account that is not linked to a spexare can only pay a support fee");
+        }
+    }
+
+    private void refuseIfMember(final Holder holder, final FeeLevel level, final int year) {
+        if (membershipRepository.findByHolder(holder).stream().anyMatch(existing -> existing.getType().equals(level.getType())
                 && existing.counts() && (existing.isLifetime() && existing.getYear() <= year || existing.getYear() == year))) {
             throw new IllegalArgumentException("Already a member for " + year);
         }
@@ -225,7 +297,7 @@ public class PaymentService {
                     throw new IllegalArgumentException("Already a member for " + payer.getYear());
                 }
 
-                final Membership member = memberships.record(id, payer.getType(), payer.getYear(), false, payer.getStatus(), payer.getHow(), payer.getNote());
+                final Membership member = memberships.record(Holder.spexare(id), payer.getType(), payer.getYear(), false, payer.getStatus(), payer.getHow(), payer.getNote());
 
                 member.setFamilyId(request.getFamilyId());
                 request.getMembershipIds().add(member.getId());
@@ -264,20 +336,31 @@ public class PaymentService {
     public java.util.Optional<PaymentView> recordExternal(final String actor, final String source, final String reference, final String spexareId,
                                                           final int year, final boolean lifetime, final boolean support, final int amount,
                                                           final LocalDate paidOn, final String note) {
-        final String payer = spexregister.byIds(List.of(spexareId)).stream().findFirst().map(Spexare::name).orElse(spexareId);
+        return recordExternal(actor, source, reference, Holder.spexare(spexareId), year, lifetime, support, amount, paidOn, note);
+    }
 
-        if (membershipRepository.findBySpexareId(spexareId).stream().anyMatch(existing -> existing.getType().equals(properties.membershipType())
+    /**
+     * As above, for any holder: a support membership paid elsewhere is held by the account (spec 5.13).
+     */
+    @Transactional
+    public java.util.Optional<PaymentView> recordExternal(final String actor, final String source, final String reference, final Holder holder,
+                                                          final int year, final boolean lifetime, final boolean support, final int amount,
+                                                          final LocalDate paidOn, final String note) {
+        final java.util.Optional<Spexare> contact = contacts.of(holder);
+        final String payer = contact.map(Spexare::name).orElse(holder.id());
+
+        if (membershipRepository.findByHolder(holder).stream().anyMatch(existing -> existing.getType().equals(properties.membershipType())
                 && existing.counts() && (existing.isLifetime() && existing.getYear() <= year || existing.getYear() == year))) {
             mails.adminNotice(PaymentMails.Event.ALREADY_MEMBER, payer, amount, note, String.valueOf(year), note);
             return java.util.Optional.empty();
         }
 
-        final Membership membership = memberships.record(spexareId, properties.membershipType(), year, lifetime, MembershipStatus.PAID,
+        final Membership membership = memberships.record(holder, properties.membershipType(), year, lifetime, MembershipStatus.PAID,
                 MembershipHow.ONLINE, note);
 
         membership.setSupport(support);
 
-        final PaymentRequest request = new PaymentRequest(newReference(year), spexareId, amount, actor, Set.of(membership.getId()), clock.instant());
+        final PaymentRequest request = new PaymentRequest(newReference(year), holder, amount, actor, Set.of(membership.getId()), clock.instant());
 
         request.matched();
         request.external(source, reference);
@@ -286,9 +369,22 @@ public class PaymentService {
 
         final PaymentView view = view(request, null);
 
-        spexregister.byIds(List.of(spexareId)).forEach(spexare -> mails.receipt(spexare, view));
+        contact.ifPresent(spexare -> mails.receipt(spexare, view));
         mails.adminNotice(PaymentMails.Event.ONLINE, payer, amount, view.reference(), years(view), note);
         return java.util.Optional.of(view);
+    }
+
+    /**
+     * The account is linked to a spexare: its memberships and requests are the spexare's from now on (spec 4.2).
+     *
+     * @return how many memberships moved
+     */
+    @Transactional
+    public int moveToSpexare(final String accountId, final String spexareId) {
+        final int moved = memberships.moveToSpexare(accountId, spexareId);
+
+        requests.findByAccountIdOrderByCreatedAtDesc(accountId).forEach(request -> request.moveToSpexare(spexareId));
+        return moved;
     }
 
     /**
@@ -309,7 +405,7 @@ public class PaymentService {
 
         final PaymentView view = view(request, null);
 
-        mails.adminNotice(PaymentMails.Event.REPORTED, spexareOf(userId).name(), view.amount(), view.reference(), years(view),
+        mails.adminNotice(PaymentMails.Event.REPORTED, nameOf(request), view.amount(), view.reference(), years(view),
                 request.getPaidBy() == null ? null : "Betalat av " + request.getPaidBy());
         return view;
     }
@@ -351,8 +447,8 @@ public class PaymentService {
 
         final PaymentView view = view(request, null);
 
-        if (covered && request.getSpexareId() != null) {
-            spexregister.byIds(List.of(request.getSpexareId())).forEach(spexare -> mails.receipt(spexare, view));
+        if (covered && request.getHolder() != null) {
+            contacts.of(request.getHolder()).ifPresent(spexare -> mails.receipt(spexare, view));
         }
         return view;
     }
@@ -415,14 +511,14 @@ public class PaymentService {
 
         found.forEach(payment -> byPk.computeIfAbsent(payment.getRequestPk(), pk -> requests.findById(pk).orElse(null)));
 
-        final Map<String, Spexare> spexare = spexregister.byIds(byPk.values().stream().filter(java.util.Objects::nonNull)
-                .map(PaymentRequest::getSpexareId).filter(java.util.Objects::nonNull).distinct().toList()).stream().collect(Collectors.toMap(Spexare::id, Function.identity()));
+        final Map<Holder, Spexare> people = contacts.of(byPk.values().stream().filter(java.util.Objects::nonNull)
+                .map(PaymentRequest::getHolder).filter(java.util.Objects::nonNull).distinct().toList());
 
         return found.stream().filter(payment -> byPk.get(payment.getRequestPk()) != null).map(payment -> {
             final PaymentRequest request = byPk.get(payment.getRequestPk());
 
             return new PaymentLine(payment.getId(), request.getReference(), request.isForRevival() ? request.getPayerLabel()
-                    : spexare.containsKey(request.getSpexareId()) ? spexare.get(request.getSpexareId()).name() : null, payment.getPaidOn(), payment.getAmount(), payment.getHow(),
+                    : people.containsKey(request.getHolder()) ? people.get(request.getHolder()).name() : null, payment.getPaidOn(), payment.getAmount(), payment.getHow(),
                     payment.getNote(), payment.getTransactionPk() != null,
                     request.getExternalReference() == null ? null : request.getExternalSource() + " " + request.getExternalReference());
         }).toList();
@@ -435,6 +531,9 @@ public class PaymentService {
     public PaymentView reportBy(final String requestId, final String paidBy) {
         final PaymentRequest request = find(requestId);
 
+        if (request.getHolder() == null) {
+            throw new IllegalStateException("A revival's request is paid by the revival, not reported");
+        }
         if (!request.isPayable()) {
             throw new IllegalStateException("The request is " + request.getStatus());
         }
@@ -442,13 +541,8 @@ public class PaymentService {
         request.getMembershipIds().forEach(id -> memberships.setStatus(id, MembershipStatus.REPORTED, null, null));
 
         final PaymentView view = view(request, null);
-        if (request.getSpexareId() == null) {
-            throw new IllegalStateException("A revival's request is paid by the revival, not reported");
-        }
 
-        final String payer = spexregister.byIds(List.of(request.getSpexareId())).stream().findFirst().map(Spexare::name).orElse(request.getSpexareId());
-
-        mails.adminNotice(PaymentMails.Event.REPORTED, payer, view.amount(), view.reference(), years(view),
+        mails.adminNotice(PaymentMails.Event.REPORTED, nameOf(request), view.amount(), view.reference(), years(view),
                 request.getPaidBy() == null ? null : "Betalat av " + request.getPaidBy());
         return view;
     }
@@ -503,19 +597,18 @@ public class PaymentService {
     @Transactional
     public int remind() {
         final var due = requests.findByStatusAndReminderSentAtIsNullAndCreatedAtBefore(PaymentStatus.OPEN,
-                clock.instant().minus(properties.reminderAfter())).stream().filter(request -> request.getSpexareId() != null).toList();
+                clock.instant().minus(properties.reminderAfter())).stream().filter(request -> request.getHolder() != null).toList();
 
         if (due.isEmpty()) {
             return 0;
         }
 
-        final Map<String, Spexare> spexare = spexregister.byIds(due.stream().map(PaymentRequest::getSpexareId).distinct().toList())
-                .stream().collect(Collectors.toMap(Spexare::id, Function.identity()));
+        final Map<Holder, Spexare> people = contacts.of(due.stream().map(PaymentRequest::getHolder).distinct().toList());
 
         due.forEach(request -> {
             request.reminded(clock.instant());
-            if (spexare.containsKey(request.getSpexareId())) {
-                mails.reminder(spexare.get(request.getSpexareId()), view(request, null));
+            if (people.containsKey(request.getHolder())) {
+                mails.reminder(people.get(request.getHolder()), view(request, null));
             }
         });
         return due.size();
@@ -523,7 +616,10 @@ public class PaymentService {
 
     @Transactional(readOnly = true)
     public List<PaymentView> requestsOf(final String userId) {
-        return requests.findBySpexareIdOrderByCreatedAtDesc(spexareOf(userId).id()).stream().map(request -> view(request, null)).toList();
+        final Holder holder = holderOf(userId);
+
+        return (holder.isSpexare() ? requests.findBySpexareIdOrderByCreatedAtDesc(holder.spexareId())
+                : requests.findByAccountIdOrderByCreatedAtDesc(holder.accountId())).stream().map(request -> view(request, null)).toList();
     }
 
     /**
@@ -552,8 +648,7 @@ public class PaymentService {
         if (!treasurer && !ownedBy(request, userId)) {
             throw new AccessDeniedException("Not your payment request");
         }
-        return view(request, treasurer && request.getSpexareId() != null
-                ? spexregister.byIds(List.of(request.getSpexareId())).stream().findFirst().orElse(null) : null);
+        return view(request, treasurer && request.getHolder() != null ? contacts.of(request.getHolder()).orElse(null) : null);
     }
 
     /**
@@ -562,10 +657,9 @@ public class PaymentService {
     @Transactional(readOnly = true)
     public List<PaymentView> waiting() {
         final var open = requests.findByStatusInOrderByCreatedAtAsc(List.of(PaymentStatus.OPEN, PaymentStatus.REPORTED));
-        final Map<String, Spexare> spexare = spexregister.byIds(open.stream().map(PaymentRequest::getSpexareId).filter(java.util.Objects::nonNull).distinct().toList())
-                .stream().collect(Collectors.toMap(Spexare::id, Function.identity()));
+        final Map<Holder, Spexare> people = contacts.of(open.stream().map(PaymentRequest::getHolder).filter(java.util.Objects::nonNull).distinct().toList());
 
-        return open.stream().map(request -> view(request, spexare.get(request.getSpexareId()))).toList();
+        return open.stream().map(request -> view(request, request.getHolder() == null ? null : people.get(request.getHolder()))).toList();
     }
 
     private static String years(final PaymentView view) {
@@ -574,7 +668,11 @@ public class PaymentService {
     }
 
     private boolean ownedBy(final PaymentRequest request, final String userId) {
-        return request.getSpexareId() != null && request.getSpexareId().equals(spexareOf(userId).id());
+        return request.getHolder() != null && request.getHolder().equals(holderOf(userId));
+    }
+
+    private String nameOf(final PaymentRequest request) {
+        return contacts.of(request.getHolder()).map(Spexare::name).orElse(request.getHolder().id());
     }
 
     /**
@@ -635,7 +733,7 @@ public class PaymentService {
                     && requests.isOnOpenRequest(existing.getId()))) {
                 requested.add(spexareId);
             } else {
-                membershipIds.add(memberships.record(spexareId, level.getType(), year, false, MembershipStatus.PENDING, null, null).getId());
+                membershipIds.add(memberships.record(Holder.spexare(spexareId), level.getType(), year, false, MembershipStatus.PENDING, null, null).getId());
             }
         }
         if (membershipIds.isEmpty()) {

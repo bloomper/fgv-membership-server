@@ -32,4 +32,15 @@ public interface MembershipRepository extends JpaRepository<Membership, Long> {
     Optional<Membership> findById(String id);
 
     List<Membership> findBySpexareId(String spexareId);
+
+    Optional<Membership> findByAccountIdAndTypeAndYear(String accountId, String type, int year);
+
+    List<Membership> findByAccountId(String accountId);
+
+    /**
+     * @return what a holder holds, a spexare or an account
+     */
+    default List<Membership> findByHolder(final Holder holder) {
+        return holder.isSpexare() ? findBySpexareId(holder.spexareId()) : findByAccountId(holder.accountId());
+    }
 }

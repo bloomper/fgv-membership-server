@@ -49,6 +49,10 @@ public record AccountUser(String id, @Nullable String email, @Nullable String fi
          */
         DEACTIVATED,
         /**
+         * Switched off because nobody paid for it this year (spec 5.14); paying switches it on again.
+         */
+        UNPAID,
+        /**
          * Registered but has not followed the link in the verification email.
          */
         UNVERIFIED
