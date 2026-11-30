@@ -53,7 +53,7 @@ public class AdminGraphqlApi {
     }
 
     public record SettingsInput(String swishNumber, String bankgiro, String bankAccount, String payeeName,
-                                int reminderDays, String recipients) {
+                                int reminderDays, String recipients, String paymentDeadline, Integer warningDays) {
     }
 
     @QueryMapping
@@ -63,10 +63,13 @@ public class AdminGraphqlApi {
 
     @MutationMapping
     public PaymentSettings.Values saveSettings(@AuthenticationPrincipal final Jwt caller, @Argument final SettingsInput input) {
-        final PaymentSettings.Values saved = settings.save(input.swishNumber(), input.bankgiro(), input.bankAccount(), input.payeeName(), input.reminderDays(), input.recipients());
+        settings.save(input.swishNumber(), input.bankgiro(), input.bankAccount(), input.payeeName(), input.reminderDays(), input.recipients());
 
-        audit.log(caller.getSubject(), "SETTINGS_SAVED", null, "Swish %s, bankgiro %s, bank account %s, remind after %d days, notify %s".formatted(
-                saved.swishNumber(), saved.bankgiro(), saved.bankAccount(), saved.reminderDays(), String.join(",", saved.recipients())));
+        final PaymentSettings.Values saved = settings.saveAccountRule(input.paymentDeadline(), input.warningDays());
+
+        audit.log(caller.getSubject(), "SETTINGS_SAVED", null, "Swish %s, bankgiro %s, bank account %s, remind after %d days, notify %s, payment deadline %s, warn %d days before".formatted(
+                saved.swishNumber(), saved.bankgiro(), saved.bankAccount(), saved.reminderDays(), String.join(",", saved.recipients()),
+                saved.paymentDeadline(), saved.warningDays()));
         return saved;
     }
 

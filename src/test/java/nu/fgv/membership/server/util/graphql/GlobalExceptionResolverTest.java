@@ -90,4 +90,13 @@ class GlobalExceptionResolverTest {
         assertThat(directory.getErrorType()).isEqualTo(CustomErrorType.DIRECTORY_UNAVAILABLE);
         assertThat(directory.getMessage()).doesNotContain("500");
     }
+
+    @Test
+    void a_refusal_from_spexregister_is_a_bad_request_and_not_said_to_be_unavailable() {
+        final GraphQLError refused = resolve(new IllegalStateException("Spexregister would not link the account: Spexare with id 1 already exists"),
+                Locale.forLanguageTag("sv"));
+
+        assertThat(refused.getErrorType()).isEqualTo(ErrorType.BAD_REQUEST);
+        assertThat(refused.getMessage()).contains("nekade").doesNotContain("otillgängligt").doesNotContain("already exists");
+    }
 }

@@ -27,8 +27,11 @@ extend type Mutation {
 
 type Member {
     membershipId: ID!
-    spexareId: ID!
-    "Null when Spexregister cannot be reached"
+    "Null for a support member who is not a spexare: the membership is held by their account"
+    spexareId: ID
+    "The account that holds the membership, for someone who is not a spexare"
+    accountId: ID
+    "Null when Spexregister or Keycloak cannot be reached"
     name: String
     type: String!
     year: Int!

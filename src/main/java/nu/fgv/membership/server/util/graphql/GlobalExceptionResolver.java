@@ -23,6 +23,8 @@ import jakarta.persistence.OptimisticLockException;
 import jakarta.validation.ConstraintViolationException;
 import nu.fgv.membership.server.keycloak.KeycloakException;
 import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.context.MessageSource;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.graphql.execution.DataFetcherExceptionResolverAdapter;
@@ -48,7 +50,10 @@ import java.util.Locale;
 @Component
 public class GlobalExceptionResolver extends DataFetcherExceptionResolverAdapter {
 
+    private static final Logger log = LoggerFactory.getLogger(GlobalExceptionResolver.class);
     private static final Locale SWEDISH = Locale.of("sv");
+    private static final String SPEXREGISTER = "Spexregister";
+    private static final String SPEXREGISTER_UNREACHABLE = "Spexregister could not be reached";
 
     private final MessageSource messageSource;
 
@@ -88,8 +93,13 @@ public class GlobalExceptionResolver extends DataFetcherExceptionResolverAdapter
                     localized(CustomErrorType.DIRECTORY_UNAVAILABLE, "error.directory.unavailable", environment);
             case final OptimisticLockingFailureException _, final OptimisticLockException _ ->
                     localized(CustomErrorType.CONFLICT, "error.conflict", environment);
-            case final IllegalStateException e when e.getMessage() != null && e.getMessage().startsWith("Spexregister") ->
+            case final IllegalStateException e when e.getMessage() != null && e.getMessage().startsWith(SPEXREGISTER_UNREACHABLE) ->
                     localized(CustomErrorType.SPEXREGISTER_UNAVAILABLE, "error.spexregister.unavailable", environment);
+            case final IllegalStateException e when e.getMessage() != null && e.getMessage().startsWith(SPEXREGISTER) -> {
+                // Spexregister answered but refused; what it said is internal, so it is logged rather than shown
+                log.warn("{}", e.getMessage());
+                yield localized(ErrorType.BAD_REQUEST, "error.spexregister.refused", environment);
+            }
             case final IllegalArgumentException e -> error(ErrorType.BAD_REQUEST, e.getMessage(), environment);
             case final IllegalStateException e -> error(ErrorType.BAD_REQUEST, e.getMessage(), environment);
             default -> null;

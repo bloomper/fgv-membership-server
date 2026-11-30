@@ -16,6 +16,7 @@
 
 package nu.fgv.membership.server.payment;
 
+import nu.fgv.membership.server.membership.Holder;
 import nu.fgv.membership.server.membership.Membership;
 import nu.fgv.membership.server.membership.MembershipRepository;
 import org.springframework.graphql.data.method.annotation.Argument;
@@ -80,19 +81,13 @@ public class PaymentGraphqlApi {
     @QueryMapping
     @PreAuthorize(USER)
     public MyMembership myMembership(@AuthenticationPrincipal final Jwt caller) {
-        final Spexare spexare;
-
-        try {
-            spexare = payments.spexareOf(caller.getSubject());
-        } catch (final PaymentService.NoSpexareException e) {
-            return new MyMembership(false, List.of(), List.of());
-        }
-
-        final List<MembershipItem> items = memberships.findBySpexareId(spexare.id()).stream()
+        // Not linked to a spexare: the account may still hold support memberships (spec 4.2)
+        final Holder holder = payments.holderOf(caller.getSubject());
+        final List<MembershipItem> items = memberships.findByHolder(holder).stream()
                 .sorted(Comparator.comparingInt(Membership::getYear).reversed())
                 .map(m -> new MembershipItem(m.getId(), m.getType(), m.getYear(), m.isLifetime(), m.getStatus().name())).toList();
 
-        return new MyMembership(true, items, payments.requestsOf(caller.getSubject()));
+        return new MyMembership(holder.isSpexare(), items, payments.requestsOf(caller.getSubject()));
     }
 
     @QueryMapping
@@ -110,7 +105,7 @@ public class PaymentGraphqlApi {
     @MutationMapping
     @PreAuthorize(USER)
     public PaymentView requestPayment(@AuthenticationPrincipal final Jwt caller, @Argument final List<String> feeLevelIds, @Argument final String familyNote) {
-        return payments.request(payments.spexareOf(caller.getSubject()).id(), caller.getSubject(), feeLevelIds, familyNote, List.of());
+        return payments.request(payments.holderOf(caller.getSubject()), caller.getSubject(), feeLevelIds, familyNote, List.of());
     }
 
     @MutationMapping

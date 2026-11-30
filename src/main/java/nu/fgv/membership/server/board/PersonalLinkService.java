@@ -106,7 +106,7 @@ public class PersonalLinkService {
             return new Page(request.getReference(), request.getAmount(), request.getAmount() - payments.remaining(request), request.getStatus(),
                     payments.yearsOf(request), properties.swishNumber(), properties.bankgiro(), properties.bankAccount(),
                     open ? swish.link(payments.remaining(request), request.getReference()) : null,
-                    open ? swish.qr(payments.remaining(request), request.getReference()) : null, optOuts.existsById(request.getSpexareId()));
+                    open ? swish.qr(payments.remaining(request), request.getReference()) : null, request.getSpexareId() != null && optOuts.existsById(request.getSpexareId()));
         });
     }
 
@@ -135,7 +135,8 @@ public class PersonalLinkService {
     public boolean optOut(final String token) {
         final Optional<PaymentRequest> request = resolve(token);
 
-        request.ifPresent(r -> {
+        // Reminders go to spexare; an account's request is not reminded, so there is nothing to opt out of
+        request.filter(r -> r.getSpexareId() != null).ifPresent(r -> {
             if (!optOuts.existsById(r.getSpexareId())) {
                 optOuts.save(new OptOut(r.getSpexareId(), clock.instant()));
             }

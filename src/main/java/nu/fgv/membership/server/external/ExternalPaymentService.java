@@ -17,6 +17,7 @@
 package nu.fgv.membership.server.external;
 
 import nu.fgv.membership.server.keycloak.KeycloakAdmin;
+import nu.fgv.membership.server.membership.Holder;
 import nu.fgv.membership.server.payment.PaymentMails;
 import nu.fgv.membership.server.payment.PaymentService;
 import nu.fgv.membership.server.payment.PaymentView;
@@ -101,21 +102,27 @@ public class ExternalPaymentService {
             return new Result(Status.DUPLICATE, earlier.get().isAccountCreated(), null, paymentReference);
         }
 
-        final Spexare spexare = spexregister.byEmail(email)
-                .orElseGet(() -> spexregister.create(request.firstName().strip(), request.lastName().strip(), email));
+        final boolean support = kind == nu.fgv.membership.server.payment.FeeKind.SUPPORT;
+        // A support member who is not a spexare is held by their account and never put into Spexregister (spec 4.2). The
+        // money is taken already, so an address that is on a spexare still gets the membership there, as before.
+        final Optional<Spexare> found = spexregister.byEmail(email);
+        final Optional<Spexare> spexare = support ? found
+                : Optional.of(found.orElseGet(() -> spexregister.create(request.firstName().strip(), request.lastName().strip(), email)));
         final boolean accountCreated = ensureAccount(actor, email, request, kind.profile());
+        final Holder holder = spexare.map(person -> Holder.spexare(person.id()))
+                .orElseGet(() -> Holder.account(keycloak.findUserByEmail(email).orElseThrow(() -> new IllegalStateException("The account is gone")).id()));
 
         return transaction.execute(_ -> {
             final boolean lifetime = kind == nu.fgv.membership.server.payment.FeeKind.LIFETIME;
             final LocalDate paidOn = request.paidOn() == null ? LocalDate.now(clock.withZone(ZONE)) : request.paidOn();
-            final Optional<PaymentView> view = payments.recordExternal(actor, source, paymentReference, spexare.id(), request.year(), lifetime,
-                    kind == nu.fgv.membership.server.payment.FeeKind.SUPPORT, request.amount(), paidOn, "Online: " + source + (paymentReference == null ? "" : " " + paymentReference));
+            final Optional<PaymentView> view = payments.recordExternal(actor, source, paymentReference, holder, request.year(), lifetime,
+                    support, request.amount(), paidOn, "Online: " + source + (paymentReference == null ? "" : " " + paymentReference));
             final Status status = view.isPresent() ? Status.RECORDED : Status.ALREADY_MEMBER;
 
             externals.save(new ExternalPayment(actor, source, paymentReference, view.map(PaymentView::id).orElse(null), status.name(),
                     accountCreated, clock.instant()));
             if (!view.isPresent()) {
-                log.warn("{} paid in {} ({}) but is already a member {}: nothing recorded, a refund may be due", spexare.id(), source,
+                log.warn("{} paid in {} ({}) but is already a member {}: nothing recorded, a refund may be due", holder.id(), source,
                         paymentReference, request.year());
             }
             return new Result(status, accountCreated, view.map(PaymentView::reference).orElse(null), paymentReference);

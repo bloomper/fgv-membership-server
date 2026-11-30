@@ -32,6 +32,10 @@ input SettingsInput {
     reminderDays: Int!
     "Email addresses, separated by commas or lines"
     recipients: String
+    "From this day each year, accounts without a membership that counts are disabled (spec 5.14). MM-dd; empty for 03-31"
+    paymentDeadline: String
+    "How many days before the payment deadline the warning is sent, 1 to 90; empty for 14"
+    warningDays: Int
 }
 
 type Settings {
@@ -41,10 +45,13 @@ type Settings {
     payeeName: String
     reminderDays: Int!
     recipients: [String!]!
+    "As --MM-dd"
+    paymentDeadline: String!
+    warningDays: Int!
 }
 
 type MaintenanceJob {
-    "PAYMENT_REMINDERS, BANK_CLEANUP, UNVERIFIED_REGISTRATIONS, APPLICATION_CLEANUP or EXPIRED_PERSONAL_LINKS"
+    "PAYMENT_REMINDERS, BANK_CLEANUP, UNVERIFIED_REGISTRATIONS, APPLICATION_CLEANUP, ACCOUNTS_FOLLOW_PAYMENT or EXPIRED_PERSONAL_LINKS"
     name: String!
     description: String!
     "When it runs by itself, as a cron expression (seconds first), in Swedish time"

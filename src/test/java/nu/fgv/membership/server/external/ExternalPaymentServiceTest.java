@@ -22,6 +22,7 @@ import nu.fgv.membership.server.access.AccessService;
 import nu.fgv.membership.server.access.ApplicationCatalog;
 import nu.fgv.membership.server.config.MembershipProperties;
 import nu.fgv.membership.server.keycloak.KeycloakUser;
+import nu.fgv.membership.server.membership.Holder;
 import nu.fgv.membership.server.mail.AccessMails;
 import nu.fgv.membership.server.payment.PaymentMails;
 import nu.fgv.membership.server.payment.PaymentService;
@@ -110,7 +111,7 @@ class ExternalPaymentServiceTest {
         when(externals.save(any(ExternalPayment.class))).thenAnswer(call -> call.getArgument(0));
         when(spexregister.byEmail(anyString())).thenReturn(Optional.empty());
         when(spexregister.create(anyString(), anyString(), anyString())).thenReturn(new Spexare("sp-1", "Greta", "Garbo", "greta@example.org"));
-        when(payments.recordExternal(anyString(), any(), any(), anyString(), anyInt(), anyBoolean(), anyBoolean(), anyInt(), any(), anyString()))
+        when(payments.recordExternal(anyString(), any(), any(), any(Holder.class), anyInt(), anyBoolean(), anyBoolean(), anyInt(), any(), anyString()))
                 .thenReturn(Optional.of(new PaymentView("req-1", "FGV26ABCD", 200, PaymentStatus.MATCHED, clock.instant(), null, null, "sp-1", null,
                         List.of(), null, null, 200, null, false, false, null, null)));
 
@@ -132,7 +133,7 @@ class ExternalPaymentServiceTest {
         final KeycloakUser user = keycloak.findUserByEmail("greta@example.org").orElseThrow();
 
         assertThat(user.emailVerified()).isTrue();
-        verify(payments).recordExternal(eq(SHOP), eq(SOURCE), eq("order-1"), eq("sp-1"), eq(2026), eq(false), eq(false), eq(200), eq(LocalDate.of(2026, 11, 25)), eq("Online: " + SOURCE + " order-1"));
+        verify(payments).recordExternal(eq(SHOP), eq(SOURCE), eq("order-1"), eq(Holder.spexare("sp-1")), eq(2026), eq(false), eq(false), eq(200), eq(LocalDate.of(2026, 11, 25)), eq("Online: " + SOURCE + " order-1"));
         verify(mails).accountCreated(user.id(), "greta@example.org");
     }
 
@@ -203,13 +204,13 @@ class ExternalPaymentServiceTest {
         final var result = service.record(SHOP, SOURCE, request("greta@example.org", "order-1"));
 
         assertThat(result.status()).isEqualTo(ExternalPaymentService.Status.DUPLICATE);
-        verify(payments, never()).recordExternal(anyString(), any(), any(), anyString(), anyInt(), anyBoolean(), anyBoolean(), anyInt(), any(), anyString());
+        verify(payments, never()).recordExternal(anyString(), any(), any(), any(Holder.class), anyInt(), anyBoolean(), anyBoolean(), anyInt(), any(), anyString());
         assertThat(keycloak.users.values()).noneMatch(user -> "greta@example.org".equals(user.email()));
     }
 
     @Test
     void someoneWhoIsAlreadyAMemberThatYearIsReportedAndNothingIsRecorded() {
-        when(payments.recordExternal(anyString(), any(), any(), anyString(), anyInt(), anyBoolean(), anyBoolean(), anyInt(), any(), anyString())).thenReturn(Optional.empty());
+        when(payments.recordExternal(anyString(), any(), any(), any(Holder.class), anyInt(), anyBoolean(), anyBoolean(), anyInt(), any(), anyString())).thenReturn(Optional.empty());
 
         final var result = service.record(SHOP, SOURCE, request("greta@example.org", "order-2"));
 
@@ -233,7 +234,7 @@ class ExternalPaymentServiceTest {
         service.record(SHOP, SOURCE, new ExternalPaymentRequest("utan@example.org", "Ut", "An", 2026, 200, null, null, false, null));
         service.record(SHOP, SOURCE, new ExternalPaymentRequest("blank@example.org", "Bl", "Ank", 2026, 200, null, "  ", false, null));
 
-        verify(payments, org.mockito.Mockito.times(2)).recordExternal(eq(SHOP), eq(SOURCE), org.mockito.ArgumentMatchers.isNull(), anyString(), anyInt(), anyBoolean(),
+        verify(payments, org.mockito.Mockito.times(2)).recordExternal(eq(SHOP), eq(SOURCE), org.mockito.ArgumentMatchers.isNull(), any(Holder.class), anyInt(), anyBoolean(),
                 anyBoolean(), anyInt(), any(), eq("Online: " + SOURCE));
     }
 
@@ -268,7 +269,9 @@ class ExternalPaymentServiceTest {
 
         assertThat(keycloak.rolesOf(user.id(), "fgv-spexregister")).containsExactly("USER");
         assertThat(keycloak.rolesOf(user.id(), "fgv-membership")).isEmpty();
-        verify(payments).recordExternal(eq(SHOP), eq(SOURCE), eq("order-9"), eq("sp-1"), eq(2026), eq(false), eq(true), eq(100), any(), anyString());
+        // Not a spexare: the support membership is held by the account, and nobody is put into Spexregister for it
+        verify(payments).recordExternal(eq(SHOP), eq(SOURCE), eq("order-9"), eq(Holder.account(user.id())), eq(2026), eq(false), eq(true), eq(100), any(), anyString());
+        verify(spexregister, never()).create(anyString(), anyString(), anyString());
     }
 
     @Test
@@ -286,7 +289,7 @@ class ExternalPaymentServiceTest {
     void aLifeMembershipFromTheShopIsStillSold() {
         service.record(SHOP, SOURCE, new ExternalPaymentRequest("liv@example.org", "Liv", "Livs", 2026, 2000, LocalDate.of(2026, 11, 25), "order-10", true, null));
 
-        verify(payments).recordExternal(eq(SHOP), eq(SOURCE), eq("order-10"), eq("sp-1"), eq(2026), eq(true), eq(false), eq(2000), any(), anyString());
+        verify(payments).recordExternal(eq(SHOP), eq(SOURCE), eq("order-10"), eq(Holder.spexare("sp-1")), eq(2026), eq(true), eq(false), eq(2000), any(), anyString());
     }
 
     @Test

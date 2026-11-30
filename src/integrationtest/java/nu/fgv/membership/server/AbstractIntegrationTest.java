@@ -87,7 +87,8 @@ public abstract class AbstractIntegrationTest {
     // Children before parents
     private static final List<String> TABLES = List.of("personal_link", "payment", "payment_request_membership", "payment_request", "bank_transaction",
             "bank_format", "reminder_email", "reminder_campaign", "reminder_opt_out", "audit_entry", "application", "external_payment",
-            "default_access", "app_setting", "import_key", "membership_change", "membership", "sync_consumer", "fee_level", "registration", "access_change");
+            "default_access", "app_setting", "import_key", "membership_change", "membership", "sync_consumer", "fee_level", "registration", "access_change",
+            "pending_approval", "account_status");
 
     @ServiceConnection
     private static final MySQLContainer MYSQL = new MySQLContainer("mysql:8.4")
@@ -297,6 +298,44 @@ public abstract class AbstractIntegrationTest {
             final String clientUuid = realm.clients().findByClientId(clientId).getFirst().getId();
 
             return realm.users().get(users.getFirst().getId()).roles().clientLevel(clientUuid).listEffective().stream().map(RoleRepresentation::getName).sorted().toList();
+        }
+    }
+
+    /**
+     * @return the ids of every user in the realm, service accounts left out
+     */
+    protected static List<String> allUserIds() {
+        try (Keycloak admin = KEYCLOAK.getKeycloakAdminClient()) {
+            return admin.realm(REALM).users().list(0, 1000).stream().map(UserRepresentation::getId).toList();
+        }
+    }
+
+    protected static boolean enabled(final String email) {
+        try (Keycloak admin = KEYCLOAK.getKeycloakAdminClient()) {
+            return admin.realm(REALM).users().get(userId(email)).toRepresentation().isEnabled();
+        }
+    }
+
+    /**
+     * Switches every user on again, so that a test that disables accounts leaves the realm as it found it.
+     */
+    protected static void enableEveryone() {
+        try (Keycloak admin = KEYCLOAK.getKeycloakAdminClient()) {
+            final RealmResource realm = admin.realm(REALM);
+
+            realm.users().list(0, 1000).stream().filter(user -> !Boolean.TRUE.equals(user.isEnabled())).forEach(user -> {
+                user.setEnabled(true);
+                realm.users().get(user.getId()).update(user);
+            });
+        }
+    }
+
+    protected static void joinGroup(final String email, final String group) {
+        try (Keycloak admin = KEYCLOAK.getKeycloakAdminClient()) {
+            final RealmResource realm = admin.realm(REALM);
+            final String groupId = realm.groups().groups().stream().filter(g -> g.getName().equals(group)).findFirst().orElseThrow().getId();
+
+            realm.users().get(userId(email)).joinGroup(groupId);
         }
     }
 

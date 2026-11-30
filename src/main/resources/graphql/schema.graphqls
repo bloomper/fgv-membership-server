@@ -5,6 +5,8 @@ enum UserStatus {
     ACTIVE
     "Switched off in Keycloak"
     DEACTIVATED
+    "Switched off because the membership for the year is not paid; paying switches it on again"
+    UNPAID
     "Registered but has not followed the link in the verification email"
     UNVERIFIED
 }

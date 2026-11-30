@@ -16,6 +16,7 @@
 
 package nu.fgv.membership.server.maintenance;
 
+import nu.fgv.membership.server.account.AccountRuleService;
 import nu.fgv.membership.server.application.ApplicationService;
 import nu.fgv.membership.server.bank.BankService;
 import nu.fgv.membership.server.board.PersonalLinkRepository;
@@ -71,7 +72,7 @@ public class MaintenanceService {
     @SuppressWarnings("java:S107")
     public MaintenanceService(final PaymentService payments, final BankService bank, final RegistrationService registrations,
                               final ApplicationService applications, final PersonalLinkRepository links, final AppSettingRepository settings,
-                              final Clock clock, final Environment environment) {
+                              final AccountRuleService accounts, final Clock clock, final Environment environment) {
         this.settings = settings;
         this.links = links;
         this.clock = clock;
@@ -85,6 +86,9 @@ public class MaintenanceService {
         add("UNVERIFIED_REGISTRATIONS", "Remove accounts whose email address was never confirmed", registrations::removeUnverified,
                 environment.getProperty("membership.jobs.unverified-registrations.cron-expression", "0 20 3 * * *"));
         add("APPLICATION_CLEANUP", "Remove applications decided more than 12 months ago", applications::removeOld, retention);
+        add("ACCOUNTS_FOLLOW_PAYMENT", "Give waiting new accounts their access, warn accounts that are not paid for before the payment deadline,"
+                        + " disable them from it and enable them again when paid", accounts::run,
+                environment.getProperty("membership.jobs.accounts-follow-payment.cron-expression", "0 30 4 * * *"));
         add("EXPIRED_PERSONAL_LINKS", "Remove personal links that have expired", () -> Math.toIntExact(links.deleteByExpiresAtBefore(clock.instant())),
                 retention);
     }
@@ -150,6 +154,11 @@ public class MaintenanceService {
      */
     void record(final String name, final String result) {
         settings.save(new AppSetting("job." + name, clock.instant() + "|" + result));
+    }
+
+    @Scheduled(cron = "${membership.jobs.accounts-follow-payment.cron-expression:0 30 4 * * *}", zone = "Europe/Stockholm")
+    void accountsFollowPayment() {
+        run("ACCOUNTS_FOLLOW_PAYMENT");
     }
 
     @Scheduled(cron = "${membership.jobs.retention.cron-expression:0 50 3 * * *}", zone = "Europe/Stockholm")

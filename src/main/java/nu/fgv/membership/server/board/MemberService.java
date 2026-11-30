@@ -16,8 +16,9 @@
 
 package nu.fgv.membership.server.board;
 
+import nu.fgv.membership.server.membership.Holder;
+import nu.fgv.membership.server.payment.HolderContacts;
 import nu.fgv.membership.server.payment.Spexare;
-import nu.fgv.membership.server.payment.SpexregisterClient;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -48,22 +49,35 @@ public class MemberService {
     private static final String COUNTS = "m.status IN ('PAID', 'WAIVED')";
 
     private final JdbcClient jdbc;
-    private final SpexregisterClient spexregister;
+    private final HolderContacts contacts;
     private final Clock clock;
 
-    public MemberService(final JdbcClient jdbc, final SpexregisterClient spexregister, final Clock clock) {
+    public MemberService(final JdbcClient jdbc, final HolderContacts contacts, final Clock clock) {
         this.jdbc = jdbc;
-        this.spexregister = spexregister;
+        this.contacts = contacts;
         this.clock = clock;
     }
 
     /**
-     * @param name              null when Spexregister could not be reached or no longer has the spexare
+     * @param spexareId         the spexare who holds the membership, or null when an account does (spec 4.2)
+     * @param accountId         the account that holds it, for someone who is not a spexare
+     * @param name              null when Spexregister or Keycloak could not be reached or no longer has the holder
      * @param wasMemberLastYear whether they counted as a member the year before
      */
-    public record Member(String membershipId, String spexareId, String name, String type, int year, boolean lifetime,
+    public record Member(String membershipId, String spexareId, String accountId, String name, String type, int year, boolean lifetime,
                          String status, String how,
                          String note, boolean optedOut, boolean wasMemberLastYear, boolean family, boolean support) {
+
+        Holder holder() {
+            return new Holder(spexareId, accountId);
+        }
+    }
+
+    /**
+     * Who holds a membership, a spexare or an account, as one key for comparing memberships in SQL.
+     */
+    private static String holderOf(final String alias) {
+        return "COALESCE(%1$s.spexare_id, %1$s.account_id)".formatted(alias);
     }
 
     /**
@@ -84,10 +98,10 @@ public class MemberService {
      */
     @Transactional(readOnly = true)
     public List<Member> members(final int year, final String status, final String how, final Boolean wasMemberLastYear) {
-        final String previous = "EXISTS (SELECT 1 FROM membership p WHERE p.spexare_id = m.spexare_id AND p.type = m.type AND p.status IN ('PAID', 'WAIVED')"
+        final String previous = "EXISTS (SELECT 1 FROM membership p WHERE " + holderOf("p") + " = " + holderOf("m") + " AND p.type = m.type AND p.status IN ('PAID', 'WAIVED')"
                 + " AND (p.membership_year = :last OR (p.lifetime AND p.membership_year <= :last)))";
         final StringBuilder sql = new StringBuilder("""
-                SELECT m.id, m.spexare_id, m.type, m.membership_year, m.lifetime, m.status, m.how, m.note,
+                SELECT m.id, m.spexare_id, m.account_id, m.type, m.membership_year, m.lifetime, m.status, m.how, m.note,
                        (SELECT COUNT(*) FROM reminder_opt_out o WHERE o.spexare_id = m.spexare_id) AS opted_out,
                        %s AS last_year, (m.family_id IS NOT NULL) AS family, m.support AS support
                 FROM membership m
@@ -105,7 +119,7 @@ public class MemberService {
         final var query = jdbc.sql(sql.toString()).param("year", year).param("last", year - 1);
         final var withStatus = status == null ? query : query.param("status", status);
         final var withHow = how == null ? withStatus : withStatus.param("how", how);
-        final List<Member> rows = withHow.query((rs, i) -> new Member(rs.getString("id"), rs.getString("spexare_id"), null, rs.getString("type"),
+        final List<Member> rows = withHow.query((rs, i) -> new Member(rs.getString("id"), rs.getString("spexare_id"), rs.getString("account_id"), null, rs.getString("type"),
                 rs.getInt("membership_year"), rs.getBoolean("lifetime"), rs.getString("status"), rs.getString("how"), rs.getString("note"),
                 rs.getInt("opted_out") > 0, rs.getInt("last_year") > 0, rs.getBoolean("family"), rs.getBoolean("support"))).list();
 
@@ -129,9 +143,10 @@ public class MemberService {
 
     Count count(final int year) {
         final String counted = "FROM membership m WHERE m.type = 'FGV' AND " + COUNTS + " AND (m.membership_year = :year OR (m.lifetime AND m.membership_year <= :year))";
-        final int members = jdbc.sql("SELECT COUNT(DISTINCT m.spexare_id) " + counted).param("year", year).query(Integer.class).single();
-        final int lifetime = jdbc.sql("SELECT COUNT(DISTINCT m.spexare_id) " + counted + " AND m.lifetime").param("year", year).query(Integer.class).single();
-        final int joined = jdbc.sql("SELECT COUNT(DISTINCT m.spexare_id) " + counted + " AND NOT EXISTS (SELECT 1 FROM membership p WHERE p.spexare_id = m.spexare_id"
+        final String holders = "SELECT COUNT(DISTINCT " + holderOf("m") + ") ";
+        final int members = jdbc.sql(holders + counted).param("year", year).query(Integer.class).single();
+        final int lifetime = jdbc.sql(holders + counted + " AND m.lifetime").param("year", year).query(Integer.class).single();
+        final int joined = jdbc.sql(holders + counted + " AND NOT EXISTS (SELECT 1 FROM membership p WHERE " + holderOf("p") + " = " + holderOf("m")
                         + " AND p.type = m.type AND p.status IN ('PAID', 'WAIVED') AND (p.membership_year = :last OR (p.lifetime AND p.membership_year <= :last)))")
                 .param("year", year).param("last", year - 1).query(Integer.class).single();
 
@@ -139,12 +154,12 @@ public class MemberService {
     }
 
     private List<Member> named(final List<Member> rows) {
-        final Map<String, String> names = new HashMap<>();
-        final List<String> ids = rows.stream().map(Member::spexareId).distinct().toList();
+        final Map<Holder, String> names = new HashMap<>();
+        final List<Holder> holders = rows.stream().map(Member::holder).distinct().toList();
 
         try {
-            for (int i = 0; i < ids.size(); i += NAME_BATCH) {
-                spexregister.byIds(ids.subList(i, Math.min(ids.size(), i + NAME_BATCH))).forEach(spexare -> names.put(spexare.id(), spexare.name()));
+            for (int i = 0; i < holders.size(); i += NAME_BATCH) {
+                contacts.of(holders.subList(i, Math.min(holders.size(), i + NAME_BATCH))).forEach((holder, contact) -> names.put(holder, contact.name()));
             }
         } catch (final IllegalStateException e) {
             // Spexregister is down: the list shows ids until it is back
@@ -153,9 +168,9 @@ public class MemberService {
 
         final Collator collator = Collator.getInstance(Locale.of("sv"));
 
-        return rows.stream().map(row -> new Member(row.membershipId(), row.spexareId(), names.get(row.spexareId()), row.type(), row.year(), row.lifetime(),
-                        row.status(), row.how(), row.note(), row.optedOut(), row.wasMemberLastYear(), row.family(), row.support()))
-                .sorted(java.util.Comparator.comparing((Member row) -> row.name() == null ? "\uFFFF" + row.spexareId() : row.name(), collator)
+        return rows.stream().map(row -> new Member(row.membershipId(), row.spexareId(), row.accountId(), names.get(row.holder()), row.type(), row.year(),
+                        row.lifetime(), row.status(), row.how(), row.note(), row.optedOut(), row.wasMemberLastYear(), row.family(), row.support()))
+                .sorted(java.util.Comparator.comparing((Member row) -> row.name() == null ? "\uFFFF" + row.holder().id() : row.name(), collator)
                         .thenComparing(Member::year)).toList();
     }
 

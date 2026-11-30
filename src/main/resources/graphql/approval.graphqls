@@ -1,0 +1,79 @@
+extend type Query {
+    "ADMIN. Registrants whose email is verified and who wait for approval, oldest first (spec 5.12)."
+    newAccounts: [NewAccount!]!
+    """
+    ADMIN. Who the payment rule would disable today (spec 5.14): approved and enabled accounts that are not exempt and whose
+    spexare, or the account itself, has no membership that counts this year. Before the first deadline, for marking
+    exemptions and linking members whose account is not linked to their spexare.
+    """
+    unpaidAccounts: [UnpaidAccount!]!
+}
+
+extend type Mutation {
+    """
+    ADMIN. Approves a new account: links it to a spexare (an existing one, a new one, or none) and decides about a membership.
+    With REQUEST a payment request is emailed with a personal link and the access comes when it is paid; with WAIVE or PAID
+    the membership counts at once and so does the access. The kind follows the spexare: standard or life with a spexare,
+    support without. With NONE the account gets no membership and is exempt from paying; the note says why, and access is
+    given by hand. notifyUser says whether the user is emailed when the access comes.
+    """
+    approveAccount(userId: ID!, input: ApproveAccountInput!): NewAccount!
+    "ADMIN. Makes an account exempt from paying (spec 5.14), until a day (yyyy-mm-dd) or for good, with a note saying why."
+    setAccountExempt(userId: ID!, until: String, note: String!): AccountUser!
+    "ADMIN. Takes an exemption away."
+    removeAccountExempt(userId: ID!): AccountUser!
+}
+
+enum ApprovalSpexare {
+    "One found in Spexregister; give spexareId"
+    EXISTING
+    "Created in Spexregister from the account's name and email address, or found there by that address"
+    NEW
+    "Not a spexare"
+    NONE
+}
+
+enum ApprovalMembership {
+    "No membership: access is given by hand, and the account is exempt from paying"
+    NONE
+    "A payment request with a personal link; the access comes when it is paid"
+    REQUEST
+    "Granted without a fee; note says why"
+    WAIVE
+    "Paid already, e.g. in cash; how is required, paidOn and amount default to today and the fee"
+    PAID
+}
+
+input ApproveAccountInput {
+    spexare: ApprovalSpexare!
+    spexareId: ID
+    membership: ApprovalMembership!
+    "Decides the kind, the year and the amount; not for NONE"
+    feeLevelId: ID
+    paidOn: String
+    amount: Int
+    how: PaymentHow
+    note: String
+    notifyUser: Boolean = true
+}
+
+type NewAccount {
+    user: AccountUser!
+    "Approved and waiting for a membership to count"
+    waiting: Boolean!
+    "The spexare it was linked to when it was approved"
+    spexareId: ID
+}
+
+extend type AccountUser {
+    "Never disabled for not paying (spec 5.14), until exemptUntil when that is set"
+    exempt: Boolean!
+    exemptUntil: String
+    exemptNote: String
+}
+
+type UnpaidAccount {
+    user: AccountUser!
+    "The spexare the account is linked to; null when it is not linked"
+    spexareId: ID
+}

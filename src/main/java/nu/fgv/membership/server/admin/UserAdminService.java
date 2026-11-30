@@ -16,6 +16,8 @@
 
 package nu.fgv.membership.server.admin;
 
+import nu.fgv.membership.server.account.AccountStatusRepository;
+import nu.fgv.membership.server.account.DisabledReason;
 import nu.fgv.membership.server.access.AccessService;
 import nu.fgv.membership.server.admin.AccountUser.UserStatus;
 import nu.fgv.membership.server.config.MembershipProperties;
@@ -40,13 +42,15 @@ public class UserAdminService {
     private final AccessService access;
     private final RegistrationRepository registrations;
     private final MembershipProperties properties;
+    private final AccountStatusRepository statuses;
 
     public UserAdminService(final KeycloakAdmin keycloak, final AccessService access, final RegistrationRepository registrations,
-                            final MembershipProperties properties) {
+                            final MembershipProperties properties, final AccountStatusRepository statuses) {
         this.keycloak = keycloak;
         this.access = access;
         this.registrations = registrations;
         this.properties = properties;
+        this.statuses = statuses;
     }
 
     /**
@@ -76,9 +80,17 @@ public class UserAdminService {
                 access.accessOf(id));
     }
 
+    /**
+     * @return what the user wrote when registering, or null
+     */
+    public @Nullable String registrationMessage(final String userId) {
+        return registrations.findFirstByKeycloakUserIdOrderByCreatedAtDesc(userId).map(r -> r.getMessage()).orElse(null);
+    }
+
     public UserStatus statusOf(final KeycloakUser user) {
         if (!user.enabled()) {
-            return UserStatus.DEACTIVATED;
+            return statuses.findById(user.id()).filter(status -> status.getDisabledReason() == DisabledReason.UNPAID).isPresent()
+                    ? UserStatus.UNPAID : UserStatus.DEACTIVATED;
         }
         if (!user.emailVerified()) {
             return UserStatus.UNVERIFIED;
