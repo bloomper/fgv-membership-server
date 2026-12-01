@@ -58,8 +58,8 @@ left empty
 |`API_DEFAULT_ACCESS_EXCLUDED`
 |Applications that accounts made from payments elsewhere get no access to (`fgv-revival`)
 
-|`SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`
-|The mail relay
+|`SPRING_MAIL_HOST`, `SPRING_MAIL_PORT`, `SPRING_MAIL_USERNAME`, `SMTP_PASSWORD`, `MAIL_FROM`
+|The mail relay (Spring Mail; the password is a secret) and the sender
 |===
 
 The applications whose users are administered, and the roles of each (lowest first), are `membership.applications` in

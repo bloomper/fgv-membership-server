@@ -16,6 +16,7 @@
 
 package nu.fgv.membership.server.registration;
 
+import net.javacrumbs.shedlock.spring.annotation.SchedulerLock;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -38,6 +39,7 @@ public class RegistrationMaintenance {
         this.service = service;
     }
 
+    @SchedulerLock(name = "unverified-registrations", lockAtMostFor = "PT30M")
     @Scheduled(cron = "${membership.jobs.unverified-registrations.cron-expression:0 20 3 * * *}", zone = "Europe/Stockholm")
     public void removeUnverified() {
         final int removed = service.removeUnverified();

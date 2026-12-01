@@ -16,6 +16,7 @@
 
 package nu.fgv.membership.server.bank;
 
+import net.javacrumbs.shedlock.spring.annotation.SchedulerLock;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -38,6 +39,7 @@ public class BankMaintenance {
         this.service = service;
     }
 
+    @SchedulerLock(name = "bank-cleanup", lockAtMostFor = "PT30M")
     @Scheduled(cron = "${membership.jobs.bank-cleanup.cron-expression:0 40 3 * * *}", zone = "Europe/Stockholm")
     public void removeOld() {
         try {
