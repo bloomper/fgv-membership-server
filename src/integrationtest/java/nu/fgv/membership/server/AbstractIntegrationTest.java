@@ -68,6 +68,13 @@ public abstract class AbstractIntegrationTest {
     protected static final String ADMIN = "admin" + DOMAIN;
     protected static final String PASSWORD = "s3cr3t-s3cr3t";
     protected static final String CLIENT_ID = "fgv-membership";
+    protected static final String MCP_CLIENT_ID = "fgv-membership-mcp";
+    /**
+     * A public client that the MCP endpoint accepts as authorized party in the tests, but whose tokens lack its
+     * audience.
+     */
+    protected static final String UNBOUND_MCP_CLIENT_ID = "fgv-membership-mcp-unbound";
+    protected static final String MCP_PATH = "/api/mcp";
     protected static final String REALM = "fgv";
     protected static final String SPEXARE_ID = "0197d6a0-0000-7000-8000-000000000001";
     protected static final WireMockServer SPEXREGISTER = new WireMockServer(options().dynamicPort());
@@ -144,6 +151,26 @@ public abstract class AbstractIntegrationTest {
         });
     }
 
+    /**
+     * A token of a public client, e.g. {@link #MCP_CLIENT_ID}, for a user.
+     */
+    protected static String publicClientToken(final String email, final String clientId) {
+        return TOKENS.computeIfAbsent(clientId + ":" + email, key -> {
+            final MultiValueMap<String, String> form = new LinkedMultiValueMap<>();
+
+            form.add("grant_type", "password");
+            form.add("client_id", clientId);
+            form.add("username", email);
+            form.add("password", PASSWORD);
+            form.add("scope", "openid");
+            return "Bearer " + token(form);
+        });
+    }
+
+    protected static String mcpToken(final String email) {
+        return publicClientToken(email, MCP_CLIENT_ID);
+    }
+
     protected static String serviceToken(final String clientId) {
         return TOKENS.computeIfAbsent("service:" + clientId, key -> {
             final MultiValueMap<String, String> form = new LinkedMultiValueMap<>();
@@ -213,6 +240,19 @@ public abstract class AbstractIntegrationTest {
 
             web.setDirectAccessGrantsEnabled(true);
             realm.clients().get(web.getId()).update(web);
+
+            final ClientRepresentation mcp = realm.clients().findByClientId(MCP_CLIENT_ID).getFirst();
+
+            mcp.setDirectAccessGrantsEnabled(true);
+            mcp.setConsentRequired(false);
+            realm.clients().get(mcp.getId()).update(mcp);
+
+            final ClientRepresentation unbound = new ClientRepresentation();
+
+            unbound.setClientId(UNBOUND_MCP_CLIENT_ID);
+            unbound.setPublicClient(true);
+            unbound.setDirectAccessGrantsEnabled(true);
+            realm.clients().create(unbound).close();
 
             // Keycloak's own mail (the link to choose a password) goes to the same SMTP server
             final org.keycloak.representations.idm.RealmRepresentation representation = realm.toRepresentation();

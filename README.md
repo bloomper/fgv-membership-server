@@ -21,7 +21,8 @@ Keycloak.
 | `board`        | Members, renewals, personal payment links (`/api/personal`, public: the token is the key), Excel exports  |
 | `application`  | Applications for a membership, decided by the board                                                        |
 | `external`     | What other applications call: `/api/external/payments` and `/api/external/lookup` (`PAYMENT`), default access |
-| `maintenance`  | The scheduled jobs, which an administrator can also run on demand                                          |
+| `maintenance`  | The scheduled jobs, which an administrator can also run on demand; ShedLock runs each in one container at a time |
+| `mcp`          | A read-only MCP server at `/api/mcp` for AI assistants: the caller's own membership, requests, fees and application; for the board the number of members per year and of applications waiting |
 
 The API guide (REST Docs and the GraphQL guide) is served from `/docs` and built from `src/main/asciidoc`.
 
@@ -48,7 +49,7 @@ docker compose up -d             # MySQL and the API image; the API is reached a
 
 To run the API from the IDE instead, publish MySQL's port by uncommenting `ports` in `docker-compose.yaml`, start only
 `membership-mysql`, and run the `local` profile (port 8090, management port 9010) with
-`SPRING_DATASOURCE_URL=jdbc:mysql://localhost:3309/membership` and the user and password of `.docker/secrets`. The
+`SPRING_DATASOURCE_URL=jdbc:mysql://localhost:3313/membership` and the user and password of `.docker/secrets`. The
 proxy sends `api.membership.fgv.local.nu` to the container, or to port 8090 on the host when the container is not up.
 The secret files are committed as placeholders (`git update-index --skip-worktree` is done by the scripts), and
 `.docker` is otherwise ignored, so a new secret file is added with `git add -f`.
@@ -67,7 +68,7 @@ that are open, reported, paid by hand or by bank transfer, personal links (`samp
 `sample-personal-link-reported` are the tokens), applications and an audit trail. The one thing it does in Keycloak is to
 create two accounts waiting for approval (`pending.verified@fgv.nu`, `pending.unverified@fgv.nu`) when missing.
 Two sample bank statements, one per bank format and with references of requests that are still open, are written to
-`API_SAMPLE_STATEMENT_DIR` (`.docker/sample-data` with Docker Compose, otherwise `./sample-data`), to upload as the treasurer.
+`API_SAMPLE_STATEMENT_DIR` (`.docker/api/sample_data` with Docker Compose, otherwise `./data/sample_data`), to upload as the treasurer.
 
 ## Configuration
 
@@ -80,7 +81,9 @@ Two sample bank statements, one per bank format and with references of requests 
 | `API_SECURITY_AUTHORIZED_PARTIES`  | Clients (`azp`) whose access tokens are accepted: the web and the applications that call the API |
 | `API_PAYMENT_*`, `API_SPEXREGISTER_GRAPHQL_URL`, `API_SYNC_NOTIFY_URLS`, `API_DEFAULT_ACCESS_EXCLUDED` | Where members pay, and the neighbouring applications |
 | `API_WEB_URL`                      | Medlemskap Web, used in links in emails                                              |
-| `SMTP_*`, `API_MAIL_FROM`          | The mail relay                                                                       |
+| `API_BASE_URL`                     | The API's public address (`https://API_HOST/api`); the MCP endpoint's tokens must have `…/api/mcp` as audience |
+| `API_KEYCLOAK_MCP_CLIENT_ID`       | The client whose tokens the MCP endpoint accepts (`fgv-membership-mcp`)              |
+| `SPRING_MAIL_*`, `SMTP_PASSWORD`, `MAIL_FROM` | The mail relay (Spring Mail; the password is a secret) and the sender     |
 | `MYSQL_API_USER_PASSWORD`          | Database password; also read from `/run/secrets`                                     |
 
 The applications and their ladders of roles are `membership.applications` in `application.yml`. Granting a role grants
@@ -92,6 +95,11 @@ given to people.
 `fgv-membership-service` needs the `realm-management` roles `manage-users`, `view-users`, `query-users`,
 `query-groups`, `view-clients` and `view-realm`, which `fgv-keycloak`'s realm gives it. Keycloak keeps passwords and
 sessions; Medlemskap sets a user's password only by asking Keycloak to email an *update password* link.
+
+MCP clients sign in with the public client `fgv-membership-mcp` (PKCE, consent), whose tokens carry the MCP endpoint as
+audience (`MEMBERSHIP_MCP_URL` in the realm). The MCP endpoint accepts only those tokens, and the rest of the API never
+does. Each tool checks the role it needs (`USER`, or `BOARD` for the board's numbers), since the tools don't go through the
+GraphQL controllers that check roles.
 
 ## License
 

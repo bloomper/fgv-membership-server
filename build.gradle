@@ -1,3 +1,9 @@
+buildscript {
+    dependencies {
+        classpath('com.google.cloud.tools:jib-layer-filter-extension-gradle:0.3.0')
+    }
+}
+
 plugins {
     id 'java'
     id 'org.springframework.boot' version '4.2.0'
@@ -34,6 +40,7 @@ configurations {
     asciidoctorExtensions
     integrationTestRuntimeClasspath {
         exclude group: 'org.springframework.boot', module: 'spring-boot-devtools'
+        exclude group: 'org.springframework.boot', module: 'spring-boot-docker-compose'
     }
     mockitoAgent {
         transitive = false
@@ -48,9 +55,11 @@ repositories {
 
 ext {
     set('snippetsDir', file('build/generated-snippets'))
+    set('springAiVersion', '2.0.1')
 }
 
 dependencies {
+    developmentOnly 'org.springframework.boot:spring-boot-docker-compose'
     developmentOnly 'org.springframework.boot:spring-boot-devtools'
 
     asciidoctorExtensions 'org.springframework.restdocs:spring-restdocs-asciidoctor'
@@ -68,6 +77,10 @@ dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-web'
     implementation 'org.flywaydb:flyway-core'
     implementation 'org.flywaydb:flyway-mysql'
+    implementation 'net.javacrumbs.shedlock:shedlock-spring:7.11.0'
+    implementation 'net.javacrumbs.shedlock:shedlock-provider-jdbc-template:7.11.0'
+    implementation 'org.springframework.ai:spring-ai-starter-mcp-server-webmvc'
+    implementation 'org.springaicommunity:mcp-server-security:0.1.14'
 
     annotationProcessor 'org.springframework.boot:spring-boot-configuration-processor'
 
@@ -99,6 +112,7 @@ dependencies {
 dependencyManagement {
     imports {
         mavenBom 'org.testcontainers:testcontainers-bom:2.0.5'
+        mavenBom "org.springframework.ai:spring-ai-bom:${springAiVersion}"
     }
 }
 
@@ -212,6 +226,21 @@ jib {
     }
     container {
         user = '1000:1000'
+    }
+    pluginExtensions {
+        pluginExtension {
+            implementation = 'com.google.cloud.tools.jib.gradle.extension.layerfilter.JibLayerFilterExtension'
+            configuration {
+                filters {
+                    filter {
+                        glob = '**/spring-boot-docker-compose-*.jar'
+                    }
+                    filter {
+                        glob = '**/spring-boot-devtools-*.jar'
+                    }
+                }
+            }
+        }
     }
     // The documentation is served from /docs, as from the boot jar
     extraDirectories {

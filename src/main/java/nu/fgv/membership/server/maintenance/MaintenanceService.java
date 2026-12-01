@@ -16,6 +16,7 @@
 
 package nu.fgv.membership.server.maintenance;
 
+import net.javacrumbs.shedlock.spring.annotation.SchedulerLock;
 import nu.fgv.membership.server.account.AccountRuleService;
 import nu.fgv.membership.server.application.ApplicationService;
 import nu.fgv.membership.server.bank.BankService;
@@ -156,13 +157,15 @@ public class MaintenanceService {
         settings.save(new AppSetting("job." + name, clock.instant() + "|" + result));
     }
 
+    @SchedulerLock(name = "accounts-follow-payment", lockAtMostFor = "PT30M")
     @Scheduled(cron = "${membership.jobs.accounts-follow-payment.cron-expression:0 30 4 * * *}", zone = "Europe/Stockholm")
-    void accountsFollowPayment() {
+    public void accountsFollowPayment() {
         run("ACCOUNTS_FOLLOW_PAYMENT");
     }
 
+    @SchedulerLock(name = "retention", lockAtMostFor = "PT30M")
     @Scheduled(cron = "${membership.jobs.retention.cron-expression:0 50 3 * * *}", zone = "Europe/Stockholm")
-    void retention() {
+    public void retention() {
         run("APPLICATION_CLEANUP");
         run("EXPIRED_PERSONAL_LINKS");
     }

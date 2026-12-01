@@ -16,6 +16,7 @@
 
 package nu.fgv.membership.server.payment;
 
+import net.javacrumbs.shedlock.spring.annotation.SchedulerLock;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -38,6 +39,7 @@ public class PaymentMaintenance {
         this.service = service;
     }
 
+    @SchedulerLock(name = "payment-reminders", lockAtMostFor = "PT30M")
     @Scheduled(cron = "${membership.jobs.payment-reminders.cron-expression:0 10 * * * *}", zone = "Europe/Stockholm")
     public void remind() {
         try {

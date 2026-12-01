@@ -15,14 +15,7 @@ spring:
     fallback-to-system-locale: false
     encoding: UTF-8
   mail:
-    host: ${SMTP_HOST:localhost}
-    port: ${SMTP_PORT:25}
-    username: ${SMTP_USER:}
     password: ${SMTP_PASSWORD:}
-    properties:
-      mail.smtp.auth: ${SMTP_AUTH:false}
-      mail.smtp.starttls.enable: ${SMTP_STARTTLS:false}
-      mail.smtp.ssl.enable: ${SMTP_SSL:false}
   security:
     oauth2:
       resourceserver:
@@ -45,10 +38,31 @@ spring:
     locale: sv
   graphql:
     schema:
+      printer:
+        enabled: true
       introspection:
         enabled: false
     http:
       path: /api/graphql
+  ai:
+    mcp:
+      server:
+        name: fgv-membership
+        version: 1.0.0
+        type: SYNC
+        protocol: STATELESS
+        streamable-http:
+          mcp-endpoint: /api/mcp
+        capabilities:
+          resource: false
+          prompt: false
+          completion: false
+        instructions: >-
+          Medlemskap keeps FGV's memberships and the fees members pay. Every call runs with the permissions of the
+          signed-in user, and no tool changes anything or sends email. Members see their own memberships, their open
+          payment requests with how to pay them, the fees they can pick and their own application for membership.
+          Board members also see how many members there are each year and how many applications wait for an
+          answer, as numbers only: no tool names other members or shows their contact details or payments.
 
 management:
   server:
@@ -65,7 +79,12 @@ server:
       forwarded:
         strategy: framework
 
+logging:
+  file:
+    path: ./data/log_data
+
 membership:
+  base-url: ${API_BASE_URL:https://api.membership.fgv.local.nu:8443}
   web-url: ${API_WEB_URL:http://localhost:3007}
   keycloak:
     url: ${API_KEYCLOAK_URL:https://auth.fgv.local.nu:8443/auth}
@@ -79,7 +98,10 @@ membership:
   registration:
     notify-recipients: ${API_REGISTRATION_NOTIFY_RECIPIENTS:}
   mail:
-    from: ${API_MAIL_FROM:${SMTP_FROM:noreply@localhost}}
+    from: ${MAIL_FROM:noreply@localhost}
+  mcp:
+    # The MCP endpoint accepts only tokens of this public client, with the endpoint as audience
+    authorized-parties: ${API_KEYCLOAK_MCP_CLIENT_ID:fgv-membership-mcp}
   security:
     authorized-parties: ${API_SECURITY_AUTHORIZED_PARTIES:fgv-membership,fgv-spexregister-service,fgv-revival-service,fgv-external-payment-service,fgv-spexregister-migration}
   # The roles people hold on each application, lowest first. Granting a role grants the ones before it.
@@ -107,7 +129,7 @@ membership:
     # Replaces everything with sample data at every start (never in the production profile), see spec 5.10
     import-sample-data: ${API_IMPORT_SAMPLE_DATA:false}
     # Where the sample bank statements are written, for uploading by hand
-    statement-dir: ${API_SAMPLE_STATEMENT_DIR:./sample-data}
+    statement-dir: ${API_SAMPLE_STATEMENT_DIR:./data/sample_data}
   sync:
     # Told after each change to memberships (Spexregister's /api/sync/notify); empty relies on the consumers' pulls
     notify-urls: ${API_SYNC_NOTIFY_URLS:}
@@ -122,3 +144,26 @@ membership:
   default-access:
     # Applications that new accounts made from an outside payment get no access to (comma separated client ids)
     excluded: ${API_DEFAULT_ACCESS_EXCLUDED:fgv-revival}
+
+---
+spring:
+  config:
+    activate:
+      on-profile: local
+  graphql:
+    schema:
+      introspection:
+        enabled: true
+
+# Turnstile's own test key always passes, and without a key the check is skipped
+membership:
+  turnstile:
+    skip-without-key: true
+
+# Next to the other FGV applications' APIs on a developer's machine (Spexregister 8080, Nyuppsättning 8081, ... Spexipedia 8088)
+server:
+  port: 8090
+
+management:
+  server:
+    port: 9010

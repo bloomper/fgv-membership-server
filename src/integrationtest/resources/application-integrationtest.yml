@@ -1,6 +1,20 @@
 # Integration tests: MySQL and Keycloak in Testcontainers, a real SMTP server (GreenMail), WireMock for Spexregister
 # (see AbstractIntegrationTest, which sets the addresses)
+# An empty user name, as the deploys set SPRING_MAIL_USERNAME: without one JavaMail logs in to GreenMail as the
+# operating system's user with the empty SMTP_PASSWORD
+spring:
+  mail:
+    username: ""
+
+logging:
+  file:
+    path: ./build/integrationtest-data/log_data
+
 membership:
+  # The MCP endpoint's audience in the realm copy is http://localhost:8090/api/mcp
+  base-url: http://localhost:8090
+  mcp:
+    authorized-parties: fgv-membership-mcp,fgv-membership-mcp-unbound
   web-url: https://membership.test
   turnstile:
     skip-without-key: true

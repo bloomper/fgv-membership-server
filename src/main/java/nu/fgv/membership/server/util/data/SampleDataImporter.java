@@ -145,7 +145,7 @@ public class SampleDataImporter implements ApplicationRunner {
 
     @SuppressWarnings("java:S107")
     public SampleDataImporter(@Value("${membership.data.import-sample-data:false}") final boolean enabled,
-                              @Value("${membership.data.statement-dir:./sample-data}") final Path statementDir,
+                              @Value("${membership.data.statement-dir:./data/sample_data}") final Path statementDir,
                               final Environment environment, final JdbcTemplate jdbc, final TransactionTemplate transaction,
                               final Clock clock, final MembershipProperties properties, final SpexregisterClient spexregister,
                               final KeycloakAdmin keycloak, final MembershipService memberships, final FeeLevelRepository fees,
