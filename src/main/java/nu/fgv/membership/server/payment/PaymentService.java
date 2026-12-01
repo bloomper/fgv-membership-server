@@ -166,7 +166,7 @@ public class PaymentService {
                 throw new IllegalArgumentException("That fee is no longer offered");
             }
 
-            final int year = level.isLifetime() ? thisYear : level.getYear();
+            final int year = level.isLifetime() ? lifetimeStart(holder, level, thisYear) : level.getYear();
 
             if (level.isLifetime() ? lifetimeChosen : !years.add(year)) {
                 throw new IllegalArgumentException("Pick one fee for each year");
@@ -226,7 +226,7 @@ public class PaymentService {
         }
 
         final FeeLevel level = fees.findById(feeLevelId).orElseThrow(() -> new IllegalArgumentException("Unknown fee " + feeLevelId));
-        final int year = level.isLifetime() ? Year.now(clock.withZone(ZONE)).getValue() : level.getYear();
+        final int year = level.isLifetime() ? lifetimeStart(holder, level, Year.now(clock.withZone(ZONE)).getValue()) : level.getYear();
 
         refuseKindForHolder(holder, level);
         if (level.isFamily()) {
@@ -252,6 +252,23 @@ public class PaymentService {
         if (!holder.isSpexare() && !level.isSupport()) {
             throw new IllegalArgumentException("An account that is not linked to a spexare can only pay a support fee");
         }
+    }
+
+    /**
+     * A life membership starts in the first year from this one that the holder's yearly memberships of its type do not
+     * cover already: someone who has paid for this year gets it from next year (spec 4.1).
+     */
+    private int lifetimeStart(final Holder holder, final FeeLevel level, final int thisYear) {
+        final Set<Integer> covered = membershipRepository.findByHolder(holder).stream()
+                .filter(existing -> existing.getType().equals(level.getType()) && existing.counts() && !existing.isLifetime())
+                .map(Membership::getYear)
+                .collect(java.util.stream.Collectors.toSet());
+        int year = thisYear;
+
+        while (covered.contains(year)) {
+            year++;
+        }
+        return year;
     }
 
     private void refuseIfMember(final Holder holder, final FeeLevel level, final int year) {
@@ -555,6 +572,13 @@ public class PaymentService {
     }
 
     /**
+     * @return the first year of the life membership the request pays for, if it pays for one
+     */
+    public java.util.Optional<Integer> lifetimeFromOf(final PaymentRequest request) {
+        return view(request, null).memberships().stream().filter(PaymentView.Item::lifetime).map(PaymentView.Item::year).findFirst();
+    }
+
+    /**
      * @return the people a request's memberships are for, by name
      */
     @Transactional(readOnly = true)
@@ -784,6 +808,13 @@ public class PaymentService {
         };
     }
 
+    /**
+     * Where members pay: what every payment page and email shows.
+     */
+    public PaymentView.Payee payee() {
+        return new PaymentView.Payee(properties.swishNumber(), properties.bankgiro(), properties.bankAccount(), properties.payeeName());
+    }
+
     private PaymentView view(final PaymentRequest request, final Spexare spexare) {
         final List<PaymentView.Item> items = request.getMembershipIds().stream()
                 .map(id -> membershipRepository.findById(id).orElse(null)).filter(java.util.Objects::nonNull)
@@ -793,7 +824,7 @@ public class PaymentService {
         return new PaymentView(request.getId(), request.getReference(), request.getAmount(), request.getStatus(), request.getCreatedAt(),
                 request.getReportedAt(), request.getPaidBy(), request.getSpexareId(),
                 spexare != null ? spexare.name() : request.getPayerLabel(), items,
-                new PaymentView.Payee(properties.swishNumber(), properties.bankgiro(), properties.bankAccount(), properties.payeeName()), null, paidSoFar(request),
+                payee(), null, paidSoFar(request),
                 request.getFamilyNote(), request.getFamilyId() != null,
                 request.getFamilyId() != null && items.stream().map(PaymentView.Item::spexareId).distinct().count() < 2,
                 request.getExternalSource(), request.getExternalReference());

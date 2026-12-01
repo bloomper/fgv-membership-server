@@ -88,7 +88,15 @@ class PersonalLinkServiceTest {
         assertThat(page.reference()).isEqualTo("FGV27ABCD");
         assertThat(page.amount()).isEqualTo(200);
         assertThat(page.years()).containsExactly(2027);
+        assertThat(page.lifetimeFrom()).isNull();
         assertThat(page.swishLink()).startsWith("swish://payment");
+    }
+
+    @Test
+    void thePageSaysWhenTheRequestIsForALifeMembership() {
+        when(payments.lifetimeFromOf(request)).thenReturn(java.util.Optional.of(2027));
+
+        assertThat(service.page(service.create(request)).orElseThrow().lifetimeFrom()).isEqualTo(2027);
     }
 
     @Test

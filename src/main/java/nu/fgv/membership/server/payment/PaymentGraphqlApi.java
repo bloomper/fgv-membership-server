@@ -90,6 +90,15 @@ public class PaymentGraphqlApi {
         return new MyMembership(holder.isSpexare(), items, payments.requestsOf(caller.getSubject()));
     }
 
+    /**
+     * Where members pay, so that the board can see before asking someone to pay that a way to pay is set up.
+     */
+    @QueryMapping
+    @PreAuthorize(USER)
+    public PaymentView.Payee payee() {
+        return payments.payee();
+    }
+
     @QueryMapping
     @PreAuthorize(USER)
     public List<FeeLevelView> feeLevels(@Argument final Integer year) {

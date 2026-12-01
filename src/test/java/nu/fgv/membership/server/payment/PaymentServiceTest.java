@@ -149,6 +149,27 @@ class PaymentServiceTest {
     }
 
     @Test
+    void aLifeMembershipStartsAfterTheYearsThatArePaidAlready() {
+        final Membership paid2026 = new Membership(SPEXARE, "FGV", 2026, clock.instant());
+        final Membership waived2027 = new Membership(SPEXARE, "FGV", 2027, clock.instant());
+        final Membership pending2029 = new Membership(SPEXARE, "FGV", 2029, clock.instant());
+
+        paid2026.update(false, MembershipStatus.PAID, MembershipHow.SWISH, null, clock.instant());
+        waived2027.update(false, MembershipStatus.WAIVED, MembershipHow.WAIVED, "Hedersmedlem", clock.instant());
+        pending2029.update(false, MembershipStatus.PENDING, null, null, clock.instant());
+        memberships.put(paid2026.getId(), paid2026);
+        memberships.put(waived2027.getId(), waived2027);
+        memberships.put(pending2029.getId(), pending2029);
+
+        final PaymentView view = service.request(USER, List.of(life.getId()));
+
+        assertThat(view.memberships()).singleElement().satisfies(item -> {
+            assertThat(item.lifetime()).isTrue();
+            assertThat(item.year()).isEqualTo(2028);
+        });
+    }
+
+    @Test
     void oneFeeForEachYearAndSomethingToPay() {
         assertThatThrownBy(() -> service.request(USER, List.of(ordinary2026.getId(), fee(2026, false, "Student", 100).getId())))
                 .isInstanceOf(IllegalArgumentException.class);

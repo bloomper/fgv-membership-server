@@ -18,6 +18,8 @@ enum PaymentHow {
 extend type Query {
     "USER. The caller's memberships and payment requests. linked is false when their account has no spexare; the account may then hold support memberships."
     myMembership: MyMembership!
+    "USER. Where members pay: the Swish number, the bankgiro and the bank account that are set, each null when it is not."
+    payee: Payee!
     "USER. Fees members may pick, highest first; for the year and for life, or only the year's and life."
     feeLevels(year: Int): [FeeLevel!]!
     "USER. A payment request, the caller's own, or anyone's for the treasurer."
