@@ -142,7 +142,9 @@ public class RegistrationService {
         registration.markVerified();
         keycloak.setEmailVerified(user.get().id(), true);
         keycloak.sendSetPasswordEmail(user.get().id(), "fgv-membership", null, SET_PASSWORD_LIFESPAN);
-        if (!settings.notifyRecipients().isEmpty()) {
+        // Only an account that waits for approval needs the administrators: one approved already (e.g. migrated from
+        // Spexregister) just confirms its address
+        if (!settings.notifyRecipients().isEmpty() && keycloak.isMemberOfGroup(user.get().id(), properties.keycloak().pendingGroup())) {
             accessMails.newUser(settings.notifyRecipients(), user.get(), registration.getMessage(),
                     properties.webUrl() + "/admin/users/" + user.get().id());
         }
