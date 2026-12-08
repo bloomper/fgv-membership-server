@@ -123,6 +123,19 @@ class RegistrationServiceTest {
     }
 
     @Test
+    void verifying_an_account_that_is_approved_already_does_not_tell_the_administrators() {
+        final KeycloakUser user = keycloak.addUser("ada@example.com", false, false);
+        final Registration registration = new Registration(user.id(), RegistrationService.hash("secret-token"), clock.instant().plusSeconds(60), null);
+
+        when(repository.findByTokenHash(RegistrationService.hash("secret-token"))).thenReturn(Optional.of(registration));
+
+        assertThat(service.verify("secret-token")).isTrue();
+        assertThat(keycloak.users.get(user.id()).emailVerified()).isTrue();
+        assertThat(keycloak.passwordEmails).containsExactly(user.id());
+        verify(accessMails, never()).newUser(any(), any(), any(), any());
+    }
+
+    @Test
     void an_expired_or_unknown_token_is_refused() {
         final KeycloakUser user = keycloak.addUser("ada@example.com", true, false);
 
