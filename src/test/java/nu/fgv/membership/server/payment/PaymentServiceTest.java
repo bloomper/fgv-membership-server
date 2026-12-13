@@ -40,10 +40,12 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -97,6 +99,7 @@ class PaymentServiceTest {
             return request;
         });
         when(requests.findById(anyString())).thenAnswer(call -> Optional.ofNullable(stored.get(call.<String>getArgument(0))));
+        when(requests.findLockedById(anyString())).thenAnswer(call -> Optional.ofNullable(stored.get(call.<String>getArgument(0))));
         when(membershipRepository.findById(anyString())).thenAnswer(call -> Optional.ofNullable(memberships.get(call.<String>getArgument(0))));
         when(membershipRepository.findBySpexareId(SPEXARE)).thenAnswer(call -> new ArrayList<>(memberships.values()));
         when(membershipRepository.findByHolder(any(Holder.class))).thenAnswer(call -> new ArrayList<>(memberships.values().stream()
@@ -342,6 +345,24 @@ class PaymentServiceTest {
 
         verify(mails).adminNotice(eq(PaymentMails.Event.REPORTED), eq("Greta Garbo"), eq(200), eq(made.reference()), eq("2026"),
                 eq("Betalat av Partner Garbo"));
+    }
+
+    @Test
+    void sayingItAgainChangesWhoPaidButTellsTheAdministratorsOnce() {
+        final PaymentView made = service.request(USER, List.of(ordinary2026.getId()));
+
+        service.report(USER, made.id(), "Partner Garbo");
+        final PaymentView again = service.report(USER, made.id(), "Greta Garbo");
+
+        assertThat(again.paidBy()).isEqualTo("Greta Garbo");
+        verify(mails, times(1)).adminNotice(eq(PaymentMails.Event.REPORTED), any(), anyInt(), any(), any(), any());
+    }
+
+    @Test
+    void whoPaidIsCutToWhatTheColumnHolds() {
+        assertThat(PaymentService.paidByOf("  ")).isNull();
+        assertThat(PaymentService.paidByOf(" Greta ")).isEqualTo("Greta");
+        assertThat(PaymentService.paidByOf("x".repeat(500))).hasSize(PaymentService.MAX_PAID_BY);
     }
 
     @Test
