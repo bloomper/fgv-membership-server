@@ -142,18 +142,25 @@ public class PaymentGraphqlApi {
     }
 
     /**
-     * The payment link and QR code are made when asked for, so that lists do not call Swish.
+     * The payment link and QR code are made when asked for, so that lists do not call Swish. They ask for what is still
+     * owed, as the page shows it, not for the whole request when part of it is paid.
      */
     @SchemaMapping(typeName = "PaymentRequest")
     public String swishLink(final PaymentView request) {
-        return request.status() == PaymentStatus.OPEN || request.status() == PaymentStatus.REPORTED
-                ? swish.link(request.amount(), request.reference()) : null;
+        return isPayable(request) ? swish.link(remaining(request), request.reference()) : null;
     }
 
     @SchemaMapping(typeName = "PaymentRequest")
     public String qr(final PaymentView request) {
-        return request.status() == PaymentStatus.OPEN || request.status() == PaymentStatus.REPORTED
-                ? swish.qr(request.amount(), request.reference()) : null;
+        return isPayable(request) ? swish.qr(remaining(request), request.reference()) : null;
+    }
+
+    private static boolean isPayable(final PaymentView request) {
+        return (request.status() == PaymentStatus.OPEN || request.status() == PaymentStatus.REPORTED) && remaining(request) > 0;
+    }
+
+    static int remaining(final PaymentView request) {
+        return Math.max(0, request.amount() - request.paid());
     }
 
     // Treasurer
