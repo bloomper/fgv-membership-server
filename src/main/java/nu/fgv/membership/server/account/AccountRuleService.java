@@ -43,7 +43,9 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Clock;
 import java.time.LocalDate;
@@ -61,6 +63,10 @@ import java.util.Set;
  * counts for the year is disabled, keeping its roles, and paying enables it again. Before the deadline the account is
  * warned once. New accounts waiting for approval, exempt accounts and the last administrator are left alone, and nothing
  * is disabled in the year the rule is first run.
+ *
+ * <p>Each account is handled in a transaction of its own, and one that fails is logged and left for the next run. Keycloak
+ * and the mail server are not part of a transaction: were the whole run one, a failure halfway would roll back the
+ * statuses of accounts that Keycloak had disabled already, and paying would never enable them again.
  *
  * @author Anders Jacobsson
  * @since 1.0
@@ -100,6 +106,7 @@ public class AccountRuleService {
     private final JdbcClient jdbc;
     private final Clock clock;
     private final String webUrl;
+    private final TransactionTemplate transactions;
 
     @SuppressWarnings("java:S107")
     public AccountRuleService(final KeycloakAdmin keycloak, final SpexregisterClient spexregister, final AccountStatusRepository statuses,
@@ -107,7 +114,8 @@ public class AccountRuleService {
                               final PaymentRequestRepository requests, final FeeService fees, final PersonalLinkService links,
                               final PaymentMails mails, final HolderContacts contacts, final PaymentSettings settings,
                               final AppSettingRepository appSettings, final MembershipProperties properties, final JdbcClient jdbc,
-                              final Clock clock, @Value("${membership.web-url}") final String webUrl) {
+                              final Clock clock, @Value("${membership.web-url}") final String webUrl,
+                              final PlatformTransactionManager transactionManager) {
         this.keycloak = keycloak;
         this.spexregister = spexregister;
         this.statuses = statuses;
@@ -125,6 +133,7 @@ public class AccountRuleService {
         this.jdbc = jdbc;
         this.clock = clock;
         this.webUrl = webUrl;
+        this.transactions = new TransactionTemplate(transactionManager);
     }
 
     /**
@@ -133,7 +142,6 @@ public class AccountRuleService {
      *
      * @return how many accounts it changed or emailed
      */
-    @Transactional
     public int run() {
         final LocalDate today = LocalDate.now(clock.withZone(ZONE));
         final int year = today.getYear();
@@ -146,21 +154,48 @@ public class AccountRuleService {
             return handled;
         }
         for (final Unpaid unpaid : unpaid(today)) {
-            final AccountStatus status = statuses.findById(unpaid.user().id()).orElseGet(() -> new AccountStatus(unpaid.user().id(), clock.instant()));
-
-            if (today.isBefore(deadline)) {
-                if (!status.wasWarned(year) && notify(unpaid, year, (request, link, contact) ->
-                        mails.unpaidWarning(contact, request, link, deadline.toString(), year))) {
-                    status.warned(year, clock.instant());
-                    statuses.save(status);
+            try {
+                if (today.isBefore(deadline) ? warn(unpaid, year, deadline) : disableAndTell(unpaid, year)) {
                     handled++;
                 }
-            } else if (disable(unpaid, status)) {
-                notify(unpaid, year, (request, link, contact) -> mails.unpaidDisabled(contact, request, link, year));
-                handled++;
+            } catch (final RuntimeException e) {
+                log.error("Could not apply the payment rule to account {}; the next run tries again", unpaid.user().id(), e);
             }
         }
         return handled;
+    }
+
+    /**
+     * Warns the account once a year before the deadline; the warning is remembered with the request it names.
+     */
+    private boolean warn(final Unpaid unpaid, final int year, final LocalDate deadline) {
+        return Boolean.TRUE.equals(transactions.execute(_ -> {
+            final AccountStatus status = statusOf(unpaid.user().id());
+
+            if (status.wasWarned(year) || !notify(unpaid, year, (request, link, contact) ->
+                    mails.unpaidWarning(contact, request, link, deadline.toString(), year))) {
+                return false;
+            }
+            status.warned(year, clock.instant());
+            statuses.save(status);
+            return true;
+        }));
+    }
+
+    /**
+     * Disables the account and records why in one transaction, and only then tells the holder: a failure to tell them
+     * leaves the account disabled and its status saying so, which paying undoes.
+     */
+    private boolean disableAndTell(final Unpaid unpaid, final int year) {
+        if (!Boolean.TRUE.equals(transactions.execute(_ -> disable(unpaid, statusOf(unpaid.user().id()))))) {
+            return false;
+        }
+        transactions.executeWithoutResult(_ -> notify(unpaid, year, (request, link, contact) -> mails.unpaidDisabled(contact, request, link, year)));
+        return true;
+    }
+
+    private AccountStatus statusOf(final String accountId) {
+        return statuses.findById(accountId).orElseGet(() -> new AccountStatus(accountId, clock.instant()));
     }
 
     /**
@@ -169,7 +204,6 @@ public class AccountRuleService {
      *
      * @return how many were enabled
      */
-    @Transactional
     public int enablePaid() {
         final List<AccountStatus> disabled = statuses.findByDisabledReason(DisabledReason.UNPAID);
 
@@ -189,8 +223,11 @@ public class AccountRuleService {
                 continue;
             }
             try {
-                access.setEnabled(SYSTEM, status.getAccountId(), true);
-                status.enabled(clock.instant());
+                transactions.executeWithoutResult(_ -> {
+                    access.setEnabled(SYSTEM, status.getAccountId(), true);
+                    status.enabled(clock.instant());
+                    statuses.save(status);
+                });
                 enabled++;
             } catch (final RuntimeException e) {
                 log.error("Could not enable account {} again after it was paid for", status.getAccountId(), e);

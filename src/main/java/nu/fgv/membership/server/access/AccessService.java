@@ -22,6 +22,8 @@ import nu.fgv.membership.server.keycloak.KeycloakUser;
 import nu.fgv.membership.server.mail.AccessMails;
 import nu.fgv.membership.server.util.security.MembershipRole;
 import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
@@ -40,6 +42,8 @@ import java.util.Set;
  */
 @Service
 public class AccessService {
+
+    private static final Logger log = LoggerFactory.getLogger(AccessService.class);
 
     private final KeycloakAdmin keycloak;
     private final ApplicationCatalog catalog;
@@ -116,7 +120,12 @@ public class AccessService {
         }
         keycloak.setEnabled(userId, enabled);
         if (!enabled) {
-            keycloak.logout(userId);
+            try {
+                keycloak.logout(userId);
+            } catch (final RuntimeException e) {
+                // Disabled already: Keycloak refuses the next refresh, so the sessions end within minutes anyway
+                log.warn("User {} was disabled but their sessions could not be ended", userId, e);
+            }
         }
         changes.save(new AccessChange(userId, actor, enabled ? "ACTIVATE" : "DEACTIVATE", null, null, null));
         return keycloak.findUser(userId).orElse(user);
