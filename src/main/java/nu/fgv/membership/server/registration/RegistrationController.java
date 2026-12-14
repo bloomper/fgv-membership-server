@@ -46,19 +46,21 @@ public class RegistrationController {
     private final RateLimiter perIp;
     private final RateLimiter perEmail;
     private final RateLimiter verifyPerIp;
+    private final ClientAddress addresses;
 
     public RegistrationController(final RegistrationService service, final TurnstileVerifier turnstile,
-                                  final MembershipProperties properties, final Clock clock) {
+                                  final MembershipProperties properties, final Clock clock, final ClientAddress addresses) {
         this.service = service;
         this.turnstile = turnstile;
         this.perIp = new RateLimiter(properties.registration().maxPerHourPerIp(), Duration.ofHours(1), clock);
         this.perEmail = new RateLimiter(properties.registration().maxPerHourPerEmail(), Duration.ofHours(1), clock);
         this.verifyPerIp = new RateLimiter(60, Duration.ofHours(1), clock);
+        this.addresses = addresses;
     }
 
     @PostMapping
     public ResponseEntity<Map<String, String>> register(@Valid @RequestBody final RegistrationRequest request, final HttpServletRequest http) {
-        final String ip = http.getRemoteAddr();
+        final String ip = addresses.of(http);
 
         if (!perIp.tryAcquire(ip) || !perEmail.tryAcquire(request.email().strip().toLowerCase(Locale.ROOT))) {
             return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS).body(Map.of("error", "rate-limited"));
@@ -73,7 +75,7 @@ public class RegistrationController {
 
     @PostMapping("/verify")
     public ResponseEntity<Map<String, String>> verify(@RequestBody final Map<String, String> body, final HttpServletRequest http) {
-        if (!verifyPerIp.tryAcquire(http.getRemoteAddr())) {
+        if (!verifyPerIp.tryAcquire(addresses.of(http))) {
             return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS).body(Map.of("error", "rate-limited"));
         }
         return service.verify(body.get("token"))

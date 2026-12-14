@@ -104,6 +104,8 @@ membership:
     authorized-parties: ${API_KEYCLOAK_MCP_CLIENT_ID:fgv-membership-mcp}
   security:
     authorized-parties: ${API_SECURITY_AUTHORIZED_PARTIES:fgv-membership,fgv-spexregister-service,fgv-revival-service,fgv-external-payment-service,fgv-spexregister-migration}
+    # Shared with the web, which sends it with the visitor's address (X-Client-IP)
+    client-ip-secret: ${API_CLIENT_IP_SECRET:}
   # The roles people hold on each application, lowest first. Granting a role grants the ones before it.
   # Service roles (SYNC, NOTIFY, IMPORT, REVIVAL, ...) are never listed.
   applications:

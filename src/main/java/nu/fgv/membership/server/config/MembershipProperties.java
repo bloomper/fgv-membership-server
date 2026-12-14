@@ -16,6 +16,7 @@
 
 package nu.fgv.membership.server.config;
 
+import org.jspecify.annotations.Nullable;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.DefaultValue;
 
@@ -98,7 +99,9 @@ public record MembershipProperties(String webUrl,
 
     /**
      * @param authorizedParties clients whose tokens may call the API
+     * @param clientIpSecret    the secret shared with the web, which sends it with the visitor's address; without it,
+     *                          or when it doesn't match, the API ignores the address the caller names
      */
-    public record Security(@DefaultValue("fgv-membership") List<String> authorizedParties) {
+    public record Security(@DefaultValue("fgv-membership") List<String> authorizedParties, @Nullable String clientIpSecret) {
     }
 }
