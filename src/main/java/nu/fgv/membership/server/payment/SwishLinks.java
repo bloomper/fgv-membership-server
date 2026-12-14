@@ -16,6 +16,8 @@
 
 package nu.fgv.membership.server.payment;
 
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
@@ -23,6 +25,7 @@ import org.springframework.web.client.RestClient;
 
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.Base64;
 import java.util.Map;
 
@@ -37,8 +40,17 @@ import java.util.Map;
 @Component
 public class SwishLinks {
 
+    /**
+     * QR codes made already, by Swish number, amount and reference: a personal link opened again, or by many after a
+     * reminder, does not ask Swish again. A code never changes for the same three, so a day is only to free memory; a
+     * code is some ten kilobytes.
+     */
+    static final Duration QR_KEPT = Duration.ofDays(1);
+    static final int QR_MAX = 500;
+
     private final RestClient client;
     private final PaymentSettings properties;
+    private final Cache<String, String> qrCodes = Caffeine.newBuilder().expireAfterWrite(QR_KEPT).maximumSize(QR_MAX).build();
 
     public SwishLinks(@Qualifier("plainRestClient") final RestClient client, final PaymentSettings properties) {
         this.client = client;
@@ -67,15 +79,31 @@ public class SwishLinks {
         if (properties.swishNumber() == null || properties.swishNumber().isBlank()) {
             return null;
         }
+
+        final String number = digits(properties.swishNumber());
+        final String key = number + "|" + amount + "|" + reference;
+        final String known = qrCodes.getIfPresent(key);
+
+        if (known != null) {
+            return known;
+        }
         try {
             final byte[] png = client.post().uri(properties.qrUrl()).contentType(MediaType.APPLICATION_JSON)
                     .body(Map.of("format", "png", "size", 300, "transparent", false,
-                            "payee", Map.of("value", digits(properties.swishNumber()), "editable", false),
+                            "payee", Map.of("value", number, "editable", false),
                             "amount", Map.of("value", amount, "editable", false),
                             "message", Map.of("value", reference, "editable", false)))
                     .retrieve().body(byte[].class);
 
-            return png == null ? null : "data:image/png;base64," + Base64.getEncoder().encodeToString(png);
+            if (png == null) {
+                return null;
+            }
+
+            final String qr = "data:image/png;base64," + Base64.getEncoder().encodeToString(png);
+
+            // Kept only when Swish answered: the next page view tries again after a failure
+            qrCodes.put(key, qr);
+            return qr;
         } catch (final RuntimeException e) {
             return null;
         }
