@@ -51,4 +51,55 @@ class SwishLinksTest {
     void aQrCodeThatCannotBeFetchedIsLeftOut() {
         assertThat(links("1234567890").qr(200, "FGV27K7QX")).isNull();
     }
+
+    @Test
+    void aQrCodeIsFetchedOnceForTheSameAmountAndReference() {
+        final com.github.tomakehurst.wiremock.WireMockServer server = new com.github.tomakehurst.wiremock.WireMockServer(
+                com.github.tomakehurst.wiremock.core.WireMockConfiguration.options().dynamicPort());
+
+        server.start();
+        try {
+            server.stubFor(com.github.tomakehurst.wiremock.client.WireMock.post("/qr")
+                    .willReturn(com.github.tomakehurst.wiremock.client.WireMock.aResponse().withBody(new byte[]{1, 2, 3})));
+
+            final SwishLinks links = new SwishLinks(http11(), PaymentSettings.fixed(new PaymentProperties("1234567890", "", "FGV",
+                    server.baseUrl() + "/qr", Duration.ofDays(3), "FGV"), java.util.List.of()));
+
+            assertThat(links.qr(200, "FGV27K7QX")).isEqualTo("data:image/png;base64,AQID");
+            assertThat(links.qr(200, "FGV27K7QX")).isEqualTo("data:image/png;base64,AQID");
+            assertThat(server.getAllServeEvents()).hasSize(1);
+
+            // Another amount is another code
+            links.qr(150, "FGV27K7QX");
+            assertThat(server.getAllServeEvents()).hasSize(2);
+        } finally {
+            server.stop();
+        }
+    }
+
+    @Test
+    void aFailureIsNotKept() {
+        final com.github.tomakehurst.wiremock.WireMockServer server = new com.github.tomakehurst.wiremock.WireMockServer(
+                com.github.tomakehurst.wiremock.core.WireMockConfiguration.options().dynamicPort());
+
+        server.start();
+        try {
+            server.stubFor(com.github.tomakehurst.wiremock.client.WireMock.post("/qr")
+                    .willReturn(com.github.tomakehurst.wiremock.client.WireMock.aResponse().withStatus(503)));
+
+            final SwishLinks links = new SwishLinks(http11(), PaymentSettings.fixed(new PaymentProperties("1234567890", "", "FGV",
+                    server.baseUrl() + "/qr", Duration.ofDays(3), "FGV"), java.util.List.of()));
+
+            assertThat(links.qr(200, "FGV27K7QX")).isNull();
+            assertThat(links.qr(200, "FGV27K7QX")).isNull();
+            assertThat(server.getAllServeEvents()).hasSize(2);
+        } finally {
+            server.stop();
+        }
+    }
+
+    /** Plain HTTP/1.1: the JDK client's upgrade to HTTP/2 confuses WireMock. */
+    private static RestClient http11() {
+        return RestClient.builder().requestFactory(new org.springframework.http.client.SimpleClientHttpRequestFactory()).build();
+    }
 }

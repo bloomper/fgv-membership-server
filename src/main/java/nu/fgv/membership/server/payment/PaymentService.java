@@ -22,6 +22,7 @@ import nu.fgv.membership.server.membership.MembershipHow;
 import nu.fgv.membership.server.membership.MembershipRepository;
 import nu.fgv.membership.server.membership.MembershipService;
 import nu.fgv.membership.server.membership.MembershipStatus;
+import org.jspecify.annotations.Nullable;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -51,6 +52,8 @@ public class PaymentService {
 
     private static final ZoneId ZONE = ZoneId.of("Europe/Stockholm");
     private static final int MAX_REFERENCE_TRIES = 20;
+    /** What {@code payment_request.paid_by} holds. */
+    static final int MAX_PAID_BY = 200;
 
     private final PaymentRequestRepository requests;
     private final PaymentRepository payments;
@@ -284,7 +287,7 @@ public class PaymentService {
      */
     @Transactional
     public PaymentView addFamilyMembers(final String requestId, final List<String> spexareIds) {
-        final PaymentRequest request = find(requestId);
+        final PaymentRequest request = findForUpdate(requestId);
 
         if (request.getFamilyId() == null) {
             throw new IllegalStateException("That is not a family request");
@@ -409,7 +412,7 @@ public class PaymentService {
      */
     @Transactional
     public PaymentView report(final String userId, final String requestId, final String paidBy) {
-        final PaymentRequest request = find(requestId);
+        final PaymentRequest request = findForUpdate(requestId);
 
         if (!ownedBy(request, userId)) {
             throw new AccessDeniedException("Not your payment request");
@@ -417,14 +420,7 @@ public class PaymentService {
         if (!request.isPayable()) {
             throw new IllegalStateException("The request is " + request.getStatus());
         }
-        request.report(paidBy == null || paidBy.isBlank() ? null : paidBy.strip(), clock.instant());
-        request.getMembershipIds().forEach(id -> memberships.setStatus(id, MembershipStatus.REPORTED, null, null));
-
-        final PaymentView view = view(request, null);
-
-        mails.adminNotice(PaymentMails.Event.REPORTED, nameOf(request), view.amount(), view.reference(), years(view),
-                request.getPaidBy() == null ? null : "Betalat av " + request.getPaidBy());
-        return view;
+        return reported(request, paidBy);
     }
 
     /**
@@ -444,7 +440,7 @@ public class PaymentService {
     @Transactional
     public PaymentView recordPayment(final String actor, final String requestId, final LocalDate paidOn, final int amount,
                                      final PaymentHow how, final String note, final Long transactionPk) {
-        final PaymentRequest request = find(requestId);
+        final PaymentRequest request = findForUpdate(requestId);
 
         if (!request.isPayable()) {
             throw new IllegalStateException("The request is " + request.getStatus());
@@ -475,7 +471,7 @@ public class PaymentService {
      */
     @Transactional
     public PaymentView linkTransaction(final String requestId, final Long transactionPk) {
-        final PaymentRequest request = find(requestId);
+        final PaymentRequest request = findForUpdate(requestId);
         final Payment payment = payments.findByRequestPk(request.getPk()).stream().filter(p -> p.getTransactionPk() == null).findFirst()
                 .orElseThrow(() -> new IllegalStateException("There is no payment without a transaction on " + request.getReference()));
 
@@ -546,7 +542,7 @@ public class PaymentService {
      */
     @Transactional
     public PaymentView reportBy(final String requestId, final String paidBy) {
-        final PaymentRequest request = find(requestId);
+        final PaymentRequest request = findForUpdate(requestId);
 
         if (request.getHolder() == null) {
             throw new IllegalStateException("A revival's request is paid by the revival, not reported");
@@ -554,14 +550,39 @@ public class PaymentService {
         if (!request.isPayable()) {
             throw new IllegalStateException("The request is " + request.getStatus());
         }
-        request.report(paidBy == null || paidBy.isBlank() ? null : paidBy.strip(), clock.instant());
+        return reported(request, paidBy);
+    }
+
+    /**
+     * Marks the request as reported. The treasurers are told the first time only: saying it again (a second click, or
+     * the personal link opened twice) changes who paid but sends no new email.
+     */
+    private PaymentView reported(final PaymentRequest request, final @Nullable String paidBy) {
+        final boolean first = request.getStatus() != PaymentStatus.REPORTED;
+
+        request.report(paidByOf(paidBy), clock.instant());
         request.getMembershipIds().forEach(id -> memberships.setStatus(id, MembershipStatus.REPORTED, null, null));
 
         final PaymentView view = view(request, null);
 
-        mails.adminNotice(PaymentMails.Event.REPORTED, nameOf(request), view.amount(), view.reference(), years(view),
-                request.getPaidBy() == null ? null : "Betalat av " + request.getPaidBy());
+        if (first) {
+            mails.adminNotice(PaymentMails.Event.REPORTED, nameOf(request), view.amount(), view.reference(), years(view),
+                    request.getPaidBy() == null ? null : "Betalat av " + request.getPaidBy());
+        }
         return view;
+    }
+
+    /**
+     * Who paid, as the payer wrote it: blank is nobody, and the text is cut to what the column holds.
+     */
+    static @Nullable String paidByOf(final @Nullable String paidBy) {
+        if (paidBy == null || paidBy.isBlank()) {
+            return null;
+        }
+
+        final String stripped = paidBy.strip();
+
+        return stripped.length() <= MAX_PAID_BY ? stripped : stripped.substring(0, MAX_PAID_BY).strip();
     }
 
     /**
@@ -602,7 +623,7 @@ public class PaymentService {
      */
     @Transactional
     public PaymentView cancel(final String requestId) {
-        final PaymentRequest request = find(requestId);
+        final PaymentRequest request = findForUpdate(requestId);
 
         if (!request.isPayable()) {
             throw new IllegalStateException("The request is " + request.getStatus());
@@ -786,6 +807,13 @@ public class PaymentService {
 
     private PaymentRequest find(final String id) {
         return requests.findById(id).orElseThrow(() -> new IllegalArgumentException("Unknown payment request " + id));
+    }
+
+    /**
+     * The request, locked for the rest of the transaction, for the methods that change it.
+     */
+    private PaymentRequest findForUpdate(final String id) {
+        return requests.findLockedById(id).orElseThrow(() -> new IllegalArgumentException("Unknown payment request " + id));
     }
 
     private String newReference(final int year) {

@@ -16,7 +16,11 @@
 
 package nu.fgv.membership.server.bank;
 
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 import java.time.Instant;
 import java.util.List;
@@ -29,6 +33,14 @@ import java.util.Optional;
 public interface BankTransactionRepository extends JpaRepository<BankTransaction, Long> {
 
     Optional<BankTransaction> findById(String id);
+
+    /**
+     * The transaction with its row locked until the transaction ends, for matching or dismissing it: two treasurers at
+     * once wait for each other, and the second finds it matched.
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select t from BankTransaction t where t.id = :id")
+    Optional<BankTransaction> findLockedById(@Param("id") String id);
 
     boolean existsByFingerprint(String fingerprint);
 

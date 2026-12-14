@@ -190,7 +190,7 @@ public class BankService {
      */
     @Transactional
     public BankTransaction match(final String actor, final String transactionId, final List<String> requestIds) {
-        final BankTransaction transaction = find(transactionId);
+        final BankTransaction transaction = findForUpdate(transactionId);
 
         if (transaction.getStatus() != TransactionStatus.UNMATCHED) {
             throw new IllegalStateException("The transaction is " + transaction.getStatus());
@@ -232,7 +232,7 @@ public class BankService {
      */
     @Transactional
     public BankTransaction dismiss(final String transactionId) {
-        final BankTransaction transaction = find(transactionId);
+        final BankTransaction transaction = findForUpdate(transactionId);
 
         if (transaction.getStatus() != TransactionStatus.UNMATCHED) {
             throw new IllegalStateException("The transaction is " + transaction.getStatus());
@@ -264,6 +264,10 @@ public class BankService {
 
     private BankTransaction find(final String id) {
         return transactions.findById(id).orElseThrow(() -> new IllegalArgumentException("Unknown transaction " + id));
+    }
+
+    private BankTransaction findForUpdate(final String id) {
+        return transactions.findLockedById(id).orElseThrow(() -> new IllegalArgumentException("Unknown transaction " + id));
     }
 
     private int remaining(final PaymentRequest request) {

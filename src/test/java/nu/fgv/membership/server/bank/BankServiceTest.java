@@ -72,6 +72,8 @@ class BankServiceTest {
 
         when(formats.findById(anyString())).thenReturn(Optional.of(format));
         when(transactions.existsByFingerprint(anyString())).thenAnswer(call -> fingerprints.contains(call.<String>getArgument(0)));
+        // The locked lookup finds what the plain one is told to find in each test
+        when(transactions.findLockedById(anyString())).thenAnswer(call -> transactions.findById(call.<String>getArgument(0)));
         when(transactions.save(any(BankTransaction.class))).thenAnswer(call -> {
             final BankTransaction transaction = call.getArgument(0);
 

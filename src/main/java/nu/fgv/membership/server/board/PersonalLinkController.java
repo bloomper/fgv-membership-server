@@ -17,6 +17,7 @@
 package nu.fgv.membership.server.board;
 
 import jakarta.servlet.http.HttpServletRequest;
+import nu.fgv.membership.server.registration.ClientAddress;
 import nu.fgv.membership.server.registration.RateLimiter;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -44,9 +45,11 @@ public class PersonalLinkController {
 
     private final PersonalLinkService service;
     private final RateLimiter limiter;
+    private final ClientAddress addresses;
 
-    public PersonalLinkController(final PersonalLinkService service, final Clock clock) {
+    public PersonalLinkController(final PersonalLinkService service, final Clock clock, final ClientAddress addresses) {
         this.service = service;
+        this.addresses = addresses;
         this.limiter = new RateLimiter(120, Duration.ofHours(1), clock);
     }
 
@@ -55,7 +58,7 @@ public class PersonalLinkController {
 
     @GetMapping("/{token}")
     public ResponseEntity<?> page(@PathVariable final String token, final HttpServletRequest http) {
-        if (!limiter.tryAcquire(http.getRemoteAddr())) {
+        if (!limiter.tryAcquire(addresses.of(http))) {
             return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS).build();
         }
         return service.page(token).<ResponseEntity<?>>map(ResponseEntity::ok).orElseGet(() -> ResponseEntity.notFound().build());
@@ -64,7 +67,7 @@ public class PersonalLinkController {
     @PostMapping("/{token}/report")
     public ResponseEntity<Map<String, Boolean>> report(@PathVariable final String token, @RequestBody(required = false) final Report report,
                                                        final HttpServletRequest http) {
-        if (!limiter.tryAcquire(http.getRemoteAddr())) {
+        if (!limiter.tryAcquire(addresses.of(http))) {
             return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS).build();
         }
         return service.report(token, report == null ? null : report.paidBy()) ? ResponseEntity.ok(Map.of("ok", true)) : ResponseEntity.notFound().build();
@@ -72,7 +75,7 @@ public class PersonalLinkController {
 
     @PostMapping("/{token}/opt-out")
     public ResponseEntity<Map<String, Boolean>> optOut(@PathVariable final String token, final HttpServletRequest http) {
-        if (!limiter.tryAcquire(http.getRemoteAddr())) {
+        if (!limiter.tryAcquire(addresses.of(http))) {
             return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS).build();
         }
         return service.optOut(token) ? ResponseEntity.ok(Map.of("ok", true)) : ResponseEntity.notFound().build();

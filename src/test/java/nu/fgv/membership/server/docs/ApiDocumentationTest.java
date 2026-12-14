@@ -27,6 +27,7 @@ import nu.fgv.membership.server.external.ExternalPaymentService;
 import nu.fgv.membership.server.membership.MembershipService;
 import nu.fgv.membership.server.membership.SpexareDeletedController;
 import nu.fgv.membership.server.payment.PaymentStatus;
+import nu.fgv.membership.server.registration.ClientAddress;
 import nu.fgv.membership.server.registration.RegistrationController;
 import nu.fgv.membership.server.registration.RegistrationService;
 import nu.fgv.membership.server.registration.TurnstileVerifier;
@@ -120,7 +121,7 @@ class ApiDocumentationTest {
         final MembershipProperties properties = new MembershipProperties("https://membership.example.org", null, null,
                 new MembershipProperties.Registration(java.time.Duration.ofHours(48), java.time.Duration.ofDays(7), List.of(), 10, 3), null, List.of(), null);
 
-        return new RegistrationController(registration, turnstile, properties, clock);
+        return new RegistrationController(registration, turnstile, properties, clock, new ClientAddress(properties));
     }
 
     @Test
@@ -151,7 +152,7 @@ class ApiDocumentationTest {
     }
 
     private PersonalLinkController personalController() {
-        return new PersonalLinkController(personal, clock);
+        return new PersonalLinkController(personal, clock, new ClientAddress(null));
     }
 
     @Test

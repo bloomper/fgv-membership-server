@@ -30,6 +30,14 @@ public interface PaymentRequestRepository extends JpaRepository<PaymentRequest, 
 
     Optional<PaymentRequest> findById(String id);
 
+    /**
+     * The request with its row locked until the transaction ends, for changing it: two payments recorded at once (two
+     * treasurers, or a double click) wait for each other instead of both seeing it unpaid.
+     */
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @org.springframework.data.jpa.repository.Query("select r from PaymentRequest r where r.id = :id")
+    Optional<PaymentRequest> findLockedById(@org.springframework.data.repository.query.Param("id") String id);
+
     Optional<PaymentRequest> findByReference(String reference);
 
     boolean existsByReference(String reference);
