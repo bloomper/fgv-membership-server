@@ -26,6 +26,8 @@ extend type Query {
     paymentRequest(id: ID!): PaymentRequest!
     "TREASURER. Requests that are open or reported, oldest first, with who they are for."
     waitingPaymentRequests: [PaymentRequest!]!
+    "TREASURER. The refunds recorded in a year (this one when year is left out), newest first. This year's can be undone until the year ends."
+    refunds(year: Int): [Refund!]!
     "ADMIN. Every fee level, retired ones too."
     allFeeLevels: [FeeLevel!]!
 }
@@ -47,6 +49,14 @@ extend type Mutation {
     recordPayment(requestId: ID!, paidOn: String!, amount: Int!, how: PaymentHow!, note: String): PaymentRequest!
     "TREASURER. Drops an open or reported request and cancels its memberships."
     cancelPaymentRequest(id: ID!): PaymentRequest!
+    """
+    TREASURER. Writes down that money was paid back; no money is moved. At most what was paid for the request and not refunded
+    already. The memberships picked stop counting, a family's for everyone in it; when nothing is left of what was paid, all
+    of them do. A membership that was granted, or that another request pays for too, goes on.
+    """
+    recordRefund(input: RefundInput!): Refund!
+    "TREASURER. Takes a refund back, in the year it was recorded: the memberships it ended count again. Refused when one of them has been asked for, paid or granted since."
+    undoRefund(id: ID!): Boolean!
     "ADMIN. Creates a fee level, or changes one when id is given."
     feeLevelSave(input: FeeLevelInput!): FeeLevel!
     "ADMIN. Retired fee levels are not offered, and stay on what was paid."
@@ -117,6 +127,8 @@ type PaymentRequest {
     spexareName: String
     "What has been paid so far, in whole kronor; less than amount leaves the request open"
     paid: Int!
+    "What has been paid back of it"
+    refunded: Int!
     "A family request: one pays and the whole family is a member"
     family: Boolean!
     "Who the payer said the other family members are"
@@ -134,6 +146,30 @@ type PaymentRequest {
     swishLink: String
     "A QR code of the same, as a data: URI; null when Swish cannot be reached."
     qr: String
+}
+
+input RefundInput {
+    requestId: ID!
+    "A date, yyyy-mm-dd"
+    refundedOn: String!
+    "Whole kronor"
+    amount: Int!
+    "Which of the request's memberships end; empty when only what was paid too much goes back"
+    membershipIds: [ID!]!
+    "Why; at most 500 characters"
+    note: String!
+}
+
+type Refund {
+    id: ID!
+    reference: String!
+    "Who had paid; null when Spexregister or Keycloak does not know them"
+    spexareName: String
+    refundedOn: String!
+    amount: Int!
+    note: String!
+    "The memberships that ended with it"
+    ended: [PaymentItem!]!
 }
 
 type PaymentItem {

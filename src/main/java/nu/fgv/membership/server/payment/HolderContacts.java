@@ -73,6 +73,6 @@ public class HolderContacts {
 
     private static Spexare contact(final KeycloakUser user) {
         return new Spexare(user.id(), user.firstName() == null ? "" : user.firstName(), user.lastName() == null ? "" : user.lastName(),
-                user.email());
+                user.email(), user.locale());
     }
 }

@@ -157,10 +157,11 @@ public class RenewalService {
      */
     public Result send(final String actor, final int year, final String feeLevelId, final String subject, final String message) {
         final FeeLevel fee = fee(year, feeLevelId);
-        final String mailSubject = text(subject, MAX_SUBJECT, "subject").orElseGet(mails::renewalSubject);
-        final String mailIntro = text(message, MAX_MESSAGE, "message").orElseGet(() -> mails.renewalIntro(year));
+        // What the board left as it was is sent in each member's language; what it wrote is sent as it is
+        final String mailSubject = text(subject, MAX_SUBJECT, "subject").filter(written -> !written.equals(mails.renewalSubject())).orElse(null);
+        final String mailIntro = text(message, MAX_MESSAGE, "message").filter(written -> !written.equals(mails.renewalIntro(year))).orElse(null);
 
-        if (mailSubject.contains("\n") || mailSubject.contains("\r")) {
+        if (mailSubject != null && (mailSubject.contains("\n") || mailSubject.contains("\r"))) {
             throw new IllegalArgumentException("The subject must be one line");
         }
 
@@ -182,7 +183,7 @@ public class RenewalService {
                 final PaymentView request = payments.request(spexareId, actor, List.of(fee.getId()));
                 final String token = links.create(payments.entity(request.id()));
 
-                if (mails.renewal(spexare, request, webUrl + "/pay/" + token, mailSubject, mailIntro)) {
+                if (mails.renewal(spexare, request, webUrl + "/pay/" + token, year, mailSubject, mailIntro)) {
                     sent.add(new String[]{spexareId, request.id()});
                 } else {
                     skipped++;
@@ -221,7 +222,7 @@ public class RenewalService {
         if (value.strip().length() > max) {
             throw new IllegalArgumentException("The %s can be at most %d characters".formatted(what, max));
         }
-        return java.util.Optional.of(value.strip());
+        return java.util.Optional.of(value.replace("\r\n", "\n").strip());
     }
 
     private FeeLevel fee(final int year, final String feeLevelId) {

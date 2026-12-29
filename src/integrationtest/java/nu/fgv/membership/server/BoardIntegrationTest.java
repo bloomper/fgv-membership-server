@@ -148,4 +148,29 @@ class BoardIntegrationTest extends AbstractPaymentIntegrationTest {
         http().get().uri("/api/exports/payments.xlsx?year=" + YEAR).header("Authorization", userToken(BOARD)).exchange().expectStatus().isForbidden();
         http().get().uri("/api/exports/members.xlsx?year=" + YEAR).header("Authorization", userToken(MEMBER)).exchange().expectStatus().isForbidden();
     }
+
+    @Test
+    void aRenewalWithTheDefaultTextIsInTheMembersLanguage() {
+        final String english = "english" + DOMAIN;
+        final String thisYear = createFee("STANDARD", YEAR, 220);
+
+        createUser(english, "Ingrid", List.of());
+        setLanguage(english, "en");
+        spexregister("medlemskapSpexareByIds", "{\"medlemskapSpexareByIds\":[" + person(SPEXARE_ID, "Ingrid", "Test", english) + "]}");
+        record(requestPayment(createFee("STANDARD", YEAR - 1, 200)), 200);
+
+        // The page sends the texts it showed, unchanged
+        final var preview = graphQl(userToken(BOARD)).document("query($y: Int!, $f: ID!) { renewalPreview(year: $y, feeLevelId: $f) { subject message } }")
+                .variable("y", YEAR).variable("f", thisYear).execute().errors().verify();
+
+        graphQl(userToken(BOARD)).document("mutation($y: Int!, $f: ID!, $s: String, $m: String) { sendRenewals(year: $y, feeLevelId: $f, subject: $s, message: $m) { sent } }")
+                .variable("y", YEAR).variable("f", thisYear).variable("s", preview.path("renewalPreview.subject").entity(String.class).get())
+                .variable("m", preview.path("renewalPreview.message").entity(String.class).get())
+                .execute().errors().verify().path("sendRenewals.sent").entity(Integer.class).isEqualTo(1);
+
+        final var renewal = mailWhere(message -> subject(message).equals("Renew your FGV membership"));
+
+        assertThat(recipients(renewal)).containsExactly(english);
+        assertThat(body(renewal)).startsWith("Hi!").contains("Amount: 220 kr");
+    }
 }

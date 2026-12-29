@@ -326,6 +326,11 @@ public class AccountRuleService {
      */
     private boolean notify(final Unpaid unpaid, final int year, final Notice notice) {
         try {
+            if (payments.isOnAnothersRequest(unpaid.holder(), year)) {
+                log.info("Account {} is not asked to pay for {}: somebody else's request pays for it", unpaid.user().id(), year);
+                return false;
+            }
+
             final Optional<PaymentRequest> request = openRequest(unpaid.holder(), year).or(() -> newRequest(unpaid.holder(), year));
 
             if (request.isEmpty()) {
@@ -334,7 +339,8 @@ public class AccountRuleService {
             }
 
             final Optional<Spexare> contact = contacts.of(unpaid.holder()).filter(c -> c.email() != null && !c.email().isBlank())
-                    .or(() -> Optional.of(new Spexare(unpaid.user().id(), "", "", unpaid.user().email())));
+                    .or(() -> Optional.of(new Spexare(unpaid.user().id(), "", "", unpaid.user().email())))
+                    .map(c -> c.withLanguage(unpaid.user().locale()));
 
             return notice.send(payments.get(SYSTEM, request.get().getId(), true), webUrl + "/pay/" + links.create(request.get()), contact.get());
         } catch (final RuntimeException e) {

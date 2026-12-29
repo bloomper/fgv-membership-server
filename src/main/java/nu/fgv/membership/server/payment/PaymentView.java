@@ -23,6 +23,7 @@ import java.util.List;
  * A payment request as the pages show it.
  *
  * @param spexareName who it is for; only filled in for the treasurer's lists
+ * @param refunded    what has been paid back of {@code paid}
  * @param swishLink   opens Swish with everything filled in, on a phone
  * @author Anders Jacobsson
  * @since 1.0
@@ -32,7 +33,7 @@ public record PaymentView(String id, String reference, int amount, PaymentStatus
                           String paidBy, String spexareId, String spexareName, List<Item> memberships, Payee payee,
                           String swishLink, int paid, String familyNote, boolean family, boolean familyIncomplete,
                           String externalSource,
-                          String externalReference) {
+                          String externalReference, int refunded) {
 
     public record Item(String id, int year, boolean lifetime, String status, String spexareId, boolean family) {
     }

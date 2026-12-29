@@ -26,11 +26,14 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
+import jakarta.persistence.MapKeyColumn;
 import jakarta.persistence.Table;
 import nu.fgv.membership.server.membership.Holder;
 
 import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
@@ -97,10 +100,15 @@ public class PaymentRequest {
     @Column(name = "reminder_sent_at")
     private Instant reminderSentAt;
 
+    /**
+     * The memberships the request pays for, each with whether it is paid for life. A membership is shared by every request
+     * for the same holder and year, so what this request buys is kept here.
+     */
     @ElementCollection
     @CollectionTable(name = "payment_request_membership", joinColumns = @JoinColumn(name = "request_pk"))
-    @Column(name = "membership_id", length = 36)
-    private Set<String> membershipIds = new LinkedHashSet<>();
+    @MapKeyColumn(name = "membership_id", length = 36)
+    @Column(name = "lifetime", nullable = false)
+    private Map<String, Boolean> memberships = new LinkedHashMap<>();
 
     protected PaymentRequest() {
     }
@@ -120,7 +128,7 @@ public class PaymentRequest {
         this.spexareId = spexareId;
         this.amount = amount;
         this.createdBy = createdBy;
-        this.membershipIds = new LinkedHashSet<>(membershipIds);
+        membershipIds.forEach(this::addMembership);
         this.createdAt = now;
     }
 
@@ -270,7 +278,39 @@ public class PaymentRequest {
         return reminderSentAt;
     }
 
+    /**
+     * @return the memberships it pays for, by id
+     */
     public Set<String> getMembershipIds() {
-        return membershipIds;
+        return new LinkedHashSet<>(memberships.keySet());
+    }
+
+    /**
+     * A membership for a year; {@link #addLifetime} for one for life.
+     */
+    public final void addMembership(final String membershipId) {
+        memberships.put(membershipId, false);
+    }
+
+    /**
+     * The membership is paid for life, from its year.
+     */
+    public void addLifetime(final String membershipId) {
+        memberships.put(membershipId, true);
+    }
+
+    /**
+     * @return whether the request pays for the membership for life
+     */
+    public boolean isForLife(final String membershipId) {
+        return Boolean.TRUE.equals(memberships.get(membershipId));
+    }
+
+    /**
+     * What was bought for life starts in another year than when it was asked for.
+     */
+    public void moveLifetime(final String fromMembershipId, final String toMembershipId) {
+        memberships.remove(fromMembershipId);
+        addLifetime(toMembershipId);
     }
 }

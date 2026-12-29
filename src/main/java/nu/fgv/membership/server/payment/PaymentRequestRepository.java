@@ -38,7 +38,26 @@ public interface PaymentRequestRepository extends JpaRepository<PaymentRequest, 
     @org.springframework.data.jpa.repository.Query("select r from PaymentRequest r where r.id = :id")
     Optional<PaymentRequest> findLockedById(@org.springframework.data.repository.query.Param("id") String id);
 
-    Optional<PaymentRequest> findByReference(String reference);
+    /**
+     * As {@link #findLockedById}, by its primary key.
+     */
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @org.springframework.data.jpa.repository.Query("select r from PaymentRequest r where r.pk = :pk")
+    Optional<PaymentRequest> findLockedByPk(@org.springframework.data.repository.query.Param("pk") Long pk);
+
+    /**
+     * As {@link #findLockedById}, by one of its payments.
+     */
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @org.springframework.data.jpa.repository.Query("select r from PaymentRequest r where r.pk = (select p.requestPk from Payment p where p.id = :paymentId)")
+    Optional<PaymentRequest> findLockedByPaymentId(@org.springframework.data.repository.query.Param("paymentId") String paymentId);
+
+    /**
+     * As {@link #findLockedById}, by the reference in a bank transaction.
+     */
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @org.springframework.data.jpa.repository.Query("select r from PaymentRequest r where r.reference = :reference")
+    Optional<PaymentRequest> findLockedByReference(@org.springframework.data.repository.query.Param("reference") String reference);
 
     boolean existsByReference(String reference);
 
@@ -55,9 +74,29 @@ public interface PaymentRequestRepository extends JpaRepository<PaymentRequest, 
      * @return whether a membership is on a request that can still be paid
      */
     @org.springframework.data.jpa.repository.Query("""
-            select count(r) > 0 from PaymentRequest r join r.membershipIds m
-            where m = :membershipId and r.status in (nu.fgv.membership.server.payment.PaymentStatus.OPEN, nu.fgv.membership.server.payment.PaymentStatus.REPORTED)""")
+            select count(r) > 0 from PaymentRequest r join r.memberships m
+            where key(m) = :membershipId and r.status in (nu.fgv.membership.server.payment.PaymentStatus.OPEN, nu.fgv.membership.server.payment.PaymentStatus.REPORTED)""")
     boolean isOnOpenRequest(@org.springframework.data.repository.query.Param("membershipId") String membershipId);
+
+    /**
+     * @return the requests that can still be paid and have the membership on them, by id
+     */
+    @org.springframework.data.jpa.repository.Query("""
+            select r.id from PaymentRequest r join r.memberships m
+            where key(m) = :membershipId and r.status in (nu.fgv.membership.server.payment.PaymentStatus.OPEN, nu.fgv.membership.server.payment.PaymentStatus.REPORTED)
+            order by r.pk""")
+    List<String> findPayableIdsOn(@org.springframework.data.repository.query.Param("membershipId") String membershipId);
+
+    /**
+     * @param requestPk the request that is left out
+     * @return whether another request that is paid, and was not refunded for it, pays for the membership too
+     */
+    @org.springframework.data.jpa.repository.Query("""
+            select count(r) > 0 from PaymentRequest r join r.memberships m
+            where key(m) = :membershipId and r.pk <> :requestPk and r.status = nu.fgv.membership.server.payment.PaymentStatus.MATCHED
+              and not exists (select f from Refund f join f.endedMembershipIds e where f.requestPk = r.pk and e = :membershipId)""")
+    boolean isPaidByAnother(@org.springframework.data.repository.query.Param("membershipId") String membershipId,
+                            @org.springframework.data.repository.query.Param("requestPk") Long requestPk);
 
     List<PaymentRequest> findByStatusInOrderByCreatedAtAsc(java.util.Collection<PaymentStatus> statuses);
 

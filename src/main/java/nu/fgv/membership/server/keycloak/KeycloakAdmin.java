@@ -53,7 +53,10 @@ public interface KeycloakAdmin {
      */
     String createUser(String email, String firstName, String lastName, String locale);
 
-    void updateUser(String id, String firstName, String lastName, String email, String locale);
+    /**
+     * @param emailVerified whether the address counts as verified, set in the same call so that a new one never does
+     */
+    void updateUser(String id, String firstName, String lastName, String email, String locale, boolean emailVerified);
 
     void setEnabled(String id, boolean enabled);
 

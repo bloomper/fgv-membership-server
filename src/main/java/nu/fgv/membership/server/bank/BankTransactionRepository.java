@@ -42,11 +42,25 @@ public interface BankTransactionRepository extends JpaRepository<BankTransaction
     @Query("select t from BankTransaction t where t.id = :id")
     Optional<BankTransaction> findLockedById(@Param("id") String id);
 
+    /**
+     * As {@link #findLockedById}, by its primary key.
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select t from BankTransaction t where t.pk = :pk")
+    Optional<BankTransaction> findLockedByPk(@Param("pk") Long pk);
+
     boolean existsByFingerprint(String fingerprint);
 
     List<BankTransaction> findByStatusOrderByBookedOnAsc(TransactionStatus status);
 
-    List<BankTransaction> findByStatusAndImportedAtBefore(TransactionStatus status, Instant before);
+    /**
+     * @return the transactions that have been unmatched since before a time: since they were imported, or since the payment
+     * they were matched to was undone
+     */
+    @Query("""
+            select t from BankTransaction t
+            where t.status = nu.fgv.membership.server.bank.TransactionStatus.UNMATCHED and coalesce(t.releasedAt, t.importedAt) < :before""")
+    List<BankTransaction> findUnmatchedSinceBefore(@Param("before") Instant before);
 
     List<BankTransaction> findByStatusAndDismissedAtBefore(TransactionStatus status, Instant before);
 }

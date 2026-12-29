@@ -77,7 +77,7 @@ public abstract class AbstractIntegrationTest {
     protected static final String MCP_PATH = "/api/mcp";
     protected static final String REALM = "fgv";
     protected static final String SPEXARE_ID = "0197d6a0-0000-7000-8000-000000000001";
-    protected static final WireMockServer SPEXREGISTER = new WireMockServer(options().dynamicPort());
+    protected static final WireMockServer SPEXREGISTER = new WireMockServer(options().bindAddress("127.0.0.1").dynamicPort());
     protected static final GreenMail MAIL = new GreenMail(new ServerSetup(freePort(), "0.0.0.0", ServerSetup.PROTOCOL_SMTP));
 
     private static int freePort() {
@@ -92,7 +92,7 @@ public abstract class AbstractIntegrationTest {
     private static final Map<String, String> SECRETS = clientSecrets();
     private static final Map<String, String> TOKENS = new ConcurrentHashMap<>();
     // Children before parents
-    private static final List<String> TABLES = List.of("personal_link", "payment", "payment_request_membership", "payment_request", "bank_transaction",
+    private static final List<String> TABLES = List.of("personal_link", "refund_membership", "refund", "payment", "payment_request_membership", "payment_request", "bank_transaction",
             "bank_format", "reminder_email", "reminder_campaign", "reminder_opt_out", "audit_entry", "application", "external_payment",
             "default_access", "app_setting", "import_key", "membership_change", "membership", "sync_consumer", "fee_level", "registration", "access_change",
             "pending_approval", "account_status");
@@ -314,6 +314,29 @@ public abstract class AbstractIntegrationTest {
     protected static String userId(final String email) {
         try (Keycloak admin = KEYCLOAK.getKeycloakAdminClient()) {
             return admin.realm(REALM).users().searchByEmail(email, true).getFirst().getId();
+        }
+    }
+
+    /**
+     * The language a user has chosen, as the registration and the account console store it.
+     */
+    protected static void setLanguage(final String email, final String language) {
+        setAttribute(email, "locale", language);
+    }
+
+    protected static void setAttribute(final String email, final String name, final String value) {
+        try (Keycloak admin = KEYCLOAK.getKeycloakAdminClient()) {
+            final var user = admin.realm(REALM).users().get(userId(email));
+            final UserRepresentation representation = user.toRepresentation();
+
+            representation.singleAttribute(name, value);
+            user.update(representation);
+        }
+    }
+
+    protected static String attribute(final String email, final String name) {
+        try (Keycloak admin = KEYCLOAK.getKeycloakAdminClient()) {
+            return admin.realm(REALM).users().get(userId(email)).toRepresentation().firstAttribute(name);
         }
     }
 

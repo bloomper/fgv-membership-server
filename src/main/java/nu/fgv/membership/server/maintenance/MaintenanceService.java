@@ -73,7 +73,7 @@ public class MaintenanceService {
     @SuppressWarnings("java:S107")
     public MaintenanceService(final PaymentService payments, final BankService bank, final RegistrationService registrations,
                               final ApplicationService applications, final PersonalLinkRepository links, final AppSettingRepository settings,
-                              final AccountRuleService accounts, final Clock clock, final Environment environment) {
+                              final AccountRuleService accounts, final RetentionService records, final Clock clock, final Environment environment) {
         this.settings = settings;
         this.links = links;
         this.clock = clock;
@@ -92,6 +92,8 @@ public class MaintenanceService {
                 environment.getProperty("membership.jobs.accounts-follow-payment.cron-expression", "0 30 4 * * *"));
         add("EXPIRED_PERSONAL_LINKS", "Remove personal links that have expired", () -> Math.toIntExact(links.deleteByExpiresAtBefore(clock.instant())),
                 retention);
+        add("OLD_RECORDS", "Remove payment requests with their payments, refunds and bank transactions, and changes to users' access, seven years after"
+                + " the end of the year they belong to", records::removeOld, retention);
     }
 
     private void add(final String name, final String description, final IntSupplier action, final String schedule) {
@@ -168,5 +170,6 @@ public class MaintenanceService {
     public void retention() {
         run("APPLICATION_CLEANUP");
         run("EXPIRED_PERSONAL_LINKS");
+        run("OLD_RECORDS");
     }
 }

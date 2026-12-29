@@ -16,17 +16,22 @@
 
 package nu.fgv.membership.server.payment;
 
+import nu.fgv.membership.server.keycloak.KeycloakAdmin;
+import nu.fgv.membership.server.keycloak.KeycloakUser;
 import nu.fgv.membership.server.mail.Mailer;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.mail.MailException;
 import org.springframework.stereotype.Component;
 
 import java.util.Locale;
+import java.util.stream.Collectors;
 
 /**
- * The emails about payments: the reminder and the receipt. They go to the spexare's address in Spexregister, in Swedish,
- * which is what Spexregister knows the member by.
+ * The emails about payments: the requests, the reminders and the receipt. They go to the spexare's address in
+ * Spexregister, or the account's, in the language of the account with that address (spec 10). Someone without an account
+ * is written to in Swedish, since Spexregister does not know their language, and so are the administrators.
  *
  * @author Anders Jacobsson
  * @since 1.0
@@ -38,12 +43,14 @@ public class PaymentMails {
     private static final Locale LOCALE = Locale.of("sv");
 
     private final Mailer mailer;
+    private final KeycloakAdmin keycloak;
     private final PaymentSettings properties;
     private final String webUrl;
 
-    public PaymentMails(final Mailer mailer, final PaymentSettings properties,
+    public PaymentMails(final Mailer mailer, final KeycloakAdmin keycloak, final PaymentSettings properties,
                         @org.springframework.beans.factory.annotation.Value("${membership.web-url}") final String webUrl) {
         this.mailer = mailer;
+        this.keycloak = keycloak;
         this.properties = properties;
         this.webUrl = webUrl;
     }
@@ -106,9 +113,11 @@ public class PaymentMails {
     }
 
     public void reminder(final Spexare spexare, final PaymentView request) {
-        send(spexare, mailer.text(LOCALE, "mail.payment.reminder.subject", request.reference()),
-                mailer.text(LOCALE, "mail.payment.reminder.body", request.amount(), request.reference(),
-                        properties.swishNumber() == null ? "" : properties.swishNumber(), otherWays(), webUrl + "/membership/pay/" + request.id()));
+        final Locale locale = localeOf(spexare);
+
+        send(spexare, mailer.text(locale, "mail.payment.reminder.subject", request.reference()),
+                mailer.text(locale, "mail.payment.reminder.body", request.amount(), request.reference(),
+                        properties.swishNumber() == null ? "" : properties.swishNumber(), otherWays(locale), webUrl + "/membership/pay/" + request.id()));
     }
 
     /**
@@ -127,8 +136,10 @@ public class PaymentMails {
      * A request to pay with a personal link that the board made.
      */
     public boolean paymentLink(final Spexare spexare, final PaymentView request, final String link) {
-        return sendLink(spexare, mailer.text(LOCALE, "mail.link.subject"), mailer.text(LOCALE, "mail.link.body", request.amount(), request.reference(), link,
-                request.memberships().stream().map(item -> String.valueOf(item.year())).reduce((a, b) -> a + ", " + b).orElse("")));
+        final Locale locale = localeOf(spexare);
+
+        return sendLink(spexare, mailer.text(locale, "mail.link.subject"),
+                mailer.text(locale, "mail.link.body", request.amount(), request.reference(), link, years(locale, request)));
     }
 
     /**
@@ -137,29 +148,40 @@ public class PaymentMails {
      * @param deadline the day it is disabled, as text
      */
     public boolean unpaidWarning(final Spexare spexare, final PaymentView request, final String link, final String deadline, final int year) {
-        return sendLink(spexare, mailer.text(LOCALE, "mail.unpaid.warning.subject", String.valueOf(year)),
-                mailer.text(LOCALE, "mail.unpaid.warning.body", String.valueOf(year), deadline) + "\n\n" + renewalDetails(request.amount(), request.reference(), link));
+        final Locale locale = localeOf(spexare);
+
+        return sendLink(spexare, mailer.text(locale, "mail.unpaid.warning.subject", String.valueOf(year)),
+                mailer.text(locale, "mail.unpaid.warning.body", String.valueOf(year), deadline) + "\n\n" + renewalDetails(locale, request.amount(), request.reference(), link));
     }
 
     /**
      * The account was disabled because the year is not paid; paying enables it again (spec 5.14).
      */
     public boolean unpaidDisabled(final Spexare spexare, final PaymentView request, final String link, final int year) {
-        return sendLink(spexare, mailer.text(LOCALE, "mail.unpaid.disabled.subject"),
-                mailer.text(LOCALE, "mail.unpaid.disabled.body", String.valueOf(year)) + "\n\n" + renewalDetails(request.amount(), request.reference(), link));
+        final Locale locale = localeOf(spexare);
+
+        return sendLink(spexare, mailer.text(locale, "mail.unpaid.disabled.subject"),
+                mailer.text(locale, "mail.unpaid.disabled.body", String.valueOf(year)) + "\n\n" + renewalDetails(locale, request.amount(), request.reference(), link));
     }
 
     /**
      * The renewal reminder: the board's greeting, then the payment details and the personal link, which the board cannot
      * change.
      *
-     * @param subject the subject the board wrote
-     * @param intro   the greeting the board wrote, as it is (not a message pattern)
+     * @param subject the subject the board wrote, or null for the default one in the member's language
+     * @param intro   the greeting the board wrote, as it is (not a message pattern), or null for the default one
      */
-    public boolean renewal(final Spexare spexare, final PaymentView request, final String link, final String subject, final String intro) {
-        return sendLink(spexare, subject, intro.strip() + "\n\n" + renewalDetails(request.amount(), request.reference(), link));
+    public boolean renewal(final Spexare spexare, final PaymentView request, final String link, final int year, final @Nullable String subject,
+                           final @Nullable String intro) {
+        final Locale locale = localeOf(spexare);
+
+        return sendLink(spexare, subject != null ? subject : mailer.text(locale, "mail.renewal.subject"),
+                (intro != null ? intro.strip() : mailer.text(locale, "mail.renewal.intro", String.valueOf(year))) + "\n\n" + renewalDetails(locale, request.amount(), request.reference(), link));
     }
 
+    /**
+     * The default subject, as the board sees it before it sends the reminders: in Swedish.
+     */
     public String renewalSubject() {
         return mailer.text(LOCALE, "mail.renewal.subject");
     }
@@ -169,7 +191,11 @@ public class PaymentMails {
     }
 
     public String renewalDetails(final int amount, final String reference, final String link) {
-        return mailer.text(LOCALE, "mail.renewal.details", amount, reference, link);
+        return renewalDetails(LOCALE, amount, reference, link);
+    }
+
+    private String renewalDetails(final Locale locale, final int amount, final String reference, final String link) {
+        return mailer.text(locale, "mail.renewal.details", amount, reference, link);
     }
 
     /**
@@ -195,23 +221,50 @@ public class PaymentMails {
     /**
      * The ways to pay besides Swish that are set: bankgiro, and a bank account for direct transfers.
      */
-    private String otherWays() {
+    private String otherWays(final Locale locale) {
         final StringBuilder ways = new StringBuilder();
 
         if (properties.bankgiro() != null && !properties.bankgiro().isBlank()) {
-            ways.append("\nBankgiro: ").append(properties.bankgiro());
+            ways.append('\n').append(mailer.text(locale, "mail.payment.bankgiro", properties.bankgiro()));
         }
         if (properties.bankAccount() != null && !properties.bankAccount().isBlank()) {
-            ways.append("\nBankkonto: ").append(properties.bankAccount());
+            ways.append('\n').append(mailer.text(locale, "mail.payment.bank-account", properties.bankAccount()));
         }
         return ways.toString();
     }
 
     public void receipt(final Spexare spexare, final PaymentView request) {
-        send(spexare, mailer.text(LOCALE, "mail.payment.receipt.subject"),
-                mailer.text(LOCALE, "mail.payment.receipt.body", request.amount(), request.reference(),
-                        request.memberships().stream().map(item -> item.lifetime() ? "livstid från " + item.year() : String.valueOf(item.year()))
-                                .reduce((a, b) -> a + ", " + b).orElse("")));
+        final Locale locale = localeOf(spexare);
+
+        send(spexare, mailer.text(locale, "mail.payment.receipt.subject"),
+                mailer.text(locale, "mail.payment.receipt.body", request.amount(), request.reference(), years(locale, request)));
+    }
+
+    /**
+     * What a request is for, each year once: a family has several memberships for it.
+     */
+    private String years(final Locale locale, final PaymentView request) {
+        return request.memberships().stream().map(item -> item.lifetime() ? mailer.text(locale, "mail.payment.lifetime-from", String.valueOf(item.year()))
+                : String.valueOf(item.year())).distinct().collect(Collectors.joining(", "));
+    }
+
+    /**
+     * The language the person chose for their account: the one in hand, or else the one with their address. A mail is never
+     * held back because the language could not be read.
+     */
+    private Locale localeOf(final Spexare spexare) {
+        if (spexare.language() != null) {
+            return Mailer.localeOf(spexare.language());
+        }
+        if (spexare.email() == null || spexare.email().isBlank()) {
+            return LOCALE;
+        }
+        try {
+            return Mailer.localeOf(keycloak.findUserByEmail(spexare.email().strip().toLowerCase(Locale.ROOT)).map(KeycloakUser::locale).orElse(null));
+        } catch (final RuntimeException e) {
+            log.warn("Could not read the language of {}, writing in Swedish", spexare.id(), e);
+            return LOCALE;
+        }
     }
 
     private void send(final Spexare spexare, final String subject, final String body) {

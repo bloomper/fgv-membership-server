@@ -16,7 +16,7 @@ Keycloak.
 | `keycloak`     | Keycloak's admin REST API, with `fgv-membership-service`                                                  |
 | `mail`         | The emails Keycloak's `fgv-admin-notification` used to send, and the payment mails                        |
 | `membership`   | Memberships per spexare and year, and the feed Spexregister pulls (`SYNC`)                                 |
-| `payment`      | Fees, payment requests and payments (Swish, bankgiro, bank transfer), reminders, revival requests         |
+| `payment`      | Fees, payment requests, payments (Swish, bankgiro, bank transfer) and refunds, reminders, revival requests |
 | `bank`         | Import of bank statements, matching of transactions to payment requests (`TREASURER`)                       |
 | `board`        | Members, renewals, personal payment links (`/api/personal`, public: the token is the key), Excel exports  |
 | `application`  | Applications for a membership, decided by the board                                                        |
@@ -69,6 +69,39 @@ that are open, reported, paid by hand or by bank transfer, personal links (`samp
 create two accounts waiting for approval (`pending.verified@fgv.nu`, `pending.unverified@fgv.nu`) when missing.
 Two sample bank statements, one per bank format and with references of requests that are still open, are written to
 `API_SAMPLE_STATEMENT_DIR` (`.docker/api/sample_data` with Docker Compose, otherwise `./data/sample_data`), to upload as the treasurer.
+
+## Requests that share a membership
+
+Since December 2026 one request at a time pays for a membership. Before that, someone could have two open requests for the
+same year, such as the yearly fee and the life fee, and one could change what the other paid for. The upgrade does not guess
+which was meant. These queries, run once after it, find what a treasurer should look at:
+
+```sql
+-- Memberships on more than one request that is not cancelled: cancel the one that should not be paid, refund a double payment
+SELECT m.id, m.spexare_id, m.account_id, m.membership_year, m.status, m.lifetime,
+       GROUP_CONCAT(CONCAT(r.reference, ' ', r.status, ' ', r.amount, ' kr') ORDER BY r.pk SEPARATOR ', ') AS requests
+FROM payment_request_membership prm
+         JOIN payment_request r ON r.pk = prm.request_pk AND r.status <> 'CANCELLED'
+         JOIN membership m ON m.id = prm.membership_id
+GROUP BY m.id, m.spexare_id, m.account_id, m.membership_year, m.status, m.lifetime
+HAVING COUNT(*) > 1;
+
+-- Paid, but the membership does not count and was not refunded: another request took it away
+SELECT r.reference, r.amount, m.id, m.spexare_id, m.account_id, m.membership_year, m.status
+FROM payment_request r
+         JOIN payment_request_membership prm ON prm.request_pk = r.pk
+         JOIN membership m ON m.id = prm.membership_id
+WHERE r.status = 'MATCHED' AND m.status NOT IN ('PAID', 'WAIVED')
+  AND NOT EXISTS (SELECT 1 FROM refund f JOIN refund_membership fm ON fm.refund_pk = f.pk WHERE f.request_pk = r.pk AND fm.membership_id = m.id);
+
+-- A life membership for less than any life fee, or a yearly one for as much as a life fee
+SELECT r.reference, r.status, r.amount, m.id, m.spexare_id, m.membership_year, m.status, prm.lifetime
+FROM payment_request r
+         JOIN payment_request_membership prm ON prm.request_pk = r.pk
+         JOIN membership m ON m.id = prm.membership_id
+WHERE r.status <> 'CANCELLED' AND r.payer_label IS NULL
+  AND prm.lifetime = (r.amount < (SELECT MIN(amount) FROM fee_level WHERE lifetime));
+```
 
 ## Configuration
 

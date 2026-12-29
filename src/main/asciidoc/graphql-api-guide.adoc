@@ -38,7 +38,12 @@ paid, perhaps someone else on their behalf
 
 |`waitingPaymentRequests`, `recordPayment`, `cancelPaymentRequest`, `paymentsThisYear`, `undoPayment`
 |`TREASURER`: requests that wait, recording that money arrived (a part payment leaves the request open, more is a gift),
-dropping a request, this year's payments and undoing one in the year it was recorded
+dropping a request, a year's payments and undoing one in the year it was recorded, which frees the bank transaction it came
+from to be matched again
+
+|`refunds`, `recordRefund`, `undoRefund`
+|`TREASURER`: writing down that money was paid back (no money is moved) and which memberships end with it, a year's refunds and
+undoing one in the year it was recorded
 
 |`recordPaymentWithoutRequest`
 |`TREASURER`: a payment that had no request: the request is made and paid at once

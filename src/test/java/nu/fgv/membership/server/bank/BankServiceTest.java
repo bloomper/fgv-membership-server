@@ -81,11 +81,11 @@ class BankServiceTest {
             fingerprints.add(transaction.getFingerprint());
             return transaction;
         });
-        when(requests.findByReference(greta.getReference())).thenReturn(Optional.of(greta));
-        when(requests.findByReference(ingrid.getReference())).thenReturn(Optional.of(ingrid));
+        when(requests.findLockedByReference(greta.getReference())).thenReturn(Optional.of(greta));
+        when(requests.findLockedByReference(ingrid.getReference())).thenReturn(Optional.of(ingrid));
         when(requests.findByStatusInOrderByCreatedAtAsc(any())).thenReturn(List.of(greta, ingrid));
-        when(requests.findById(greta.getId())).thenReturn(Optional.of(greta));
-        when(requests.findById(ingrid.getId())).thenReturn(Optional.of(ingrid));
+        when(requests.findLockedById(greta.getId())).thenReturn(Optional.of(greta));
+        when(requests.findLockedById(ingrid.getId())).thenReturn(Optional.of(ingrid));
         when(payments.remaining(any())).thenAnswer(call -> call.<PaymentRequest>getArgument(0).getAmount());
         when(spexregister.byIds(any())).thenReturn(List.of(new Spexare("sp-greta", "Greta", "Garbo", null), new Spexare("sp-ingrid", "Ingrid", "Bergman", null)));
     }

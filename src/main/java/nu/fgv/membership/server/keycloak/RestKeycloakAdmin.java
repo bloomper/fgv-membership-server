@@ -116,9 +116,15 @@ public class RestKeycloakAdmin implements KeycloakAdmin {
     }
 
     @Override
-    public void updateUser(final String id, final String firstName, final String lastName, final String email, final String locale) {
+    public void updateUser(final String id, final String firstName, final String lastName, final String email, final String locale,
+                           final boolean emailVerified) {
+        // The attributes are sent as a whole, so the ones that are not changed go with it
+        final Map<String, List<String>> attributes = new java.util.HashMap<>(findUser(id).map(KeycloakUser::attributes).orElse(Map.of()));
+
+        attributes.put("locale", List.of(locale));
+
         final Map<String, Object> update = Map.of("firstName", firstName, "lastName", lastName, "email", email, "username", email,
-                "attributes", Map.of("locale", List.of(locale)));
+                "emailVerified", emailVerified, "attributes", attributes);
 
         put(admin + "/users/" + id, update);
     }

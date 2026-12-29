@@ -221,7 +221,7 @@ public class ApprovalService {
             case REQUEST -> {
                 pending.save(new PendingApproval(userId, spexareId, approval.notifyUser(), actor, clock.instant()));
                 if (!countsAlready(holder, approval.feeLevelId())) {
-                    sendRequest(actor, holder, approval.feeLevelId());
+                    sendRequest(actor, user, holder, approval.feeLevelId());
                 }
             }
             case WAIVE -> {
@@ -339,10 +339,10 @@ public class ApprovalService {
         return counting.isPresent();
     }
 
-    private void sendRequest(final String actor, final Holder holder, final String feeLevelId) {
+    private void sendRequest(final String actor, final KeycloakUser user, final Holder holder, final String feeLevelId) {
         final PaymentView request = payments.request(holder, actor, List.of(feeLevelId), null, List.of());
         final String token = links.create(payments.entity(request.id()));
-        final Optional<Spexare> contact = contacts.of(holder);
+        final Optional<Spexare> contact = contacts.of(holder).map(found -> found.withLanguage(user.locale()));
 
         if (contact.isEmpty() || !mails.paymentLink(contact.get(), request, webUrl + "/pay/" + token)) {
             log.warn("Could not email the payment request {} for a new account", request.reference());

@@ -99,10 +99,11 @@ public class FakeKeycloakAdmin implements KeycloakAdmin {
     }
 
     @Override
-    public void updateUser(final String id, final String firstName, final String lastName, final String email, final String locale) {
+    public void updateUser(final String id, final String firstName, final String lastName, final String email, final String locale,
+                           final boolean emailVerified) {
         final KeycloakUser u = users.get(id);
 
-        users.put(id, new KeycloakUser(id, email, email, firstName, lastName, u.enabled(), u.emailVerified(), u.createdTimestamp(), Map.of("locale", List.of(locale))));
+        users.put(id, new KeycloakUser(id, email, email, firstName, lastName, u.enabled(), emailVerified, u.createdTimestamp(), Map.of("locale", List.of(locale))));
     }
 
     @Override

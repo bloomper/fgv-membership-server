@@ -56,11 +56,21 @@ public class MembershipService {
     }
 
     /**
-     * Creates the membership of a holder for a year, or updates it when there is one. Only a spexare's memberships are
-     * in the feed: Spexregister never hears of an account's (spec 9).
+     * Creates the membership of a holder for a year, or updates it when there is one. It is then an ordinary membership,
+     * whatever it was before: the caller says when it is a family's or a support membership. Only a spexare's memberships
+     * are in the feed: Spexregister never hears of an account's (spec 9).
      */
     @Transactional
     public Membership record(final Holder holder, final String type, final int year, final boolean lifetime,
+                             final MembershipStatus status, final MembershipHow how, final String note) {
+        final Membership membership = write(holder, type, year, lifetime, status, how, note);
+
+        membership.setFamilyId(null);
+        membership.setSupport(false);
+        return membership;
+    }
+
+    private Membership write(final Holder holder, final String type, final int year, final boolean lifetime,
                              final MembershipStatus status, final MembershipHow how, final String note) {
         final Instant now = clock.instant();
         final Optional<Membership> existing = holder.isSpexare()
@@ -88,10 +98,25 @@ public class MembershipService {
      */
     @Transactional
     public Membership setStatus(final String id, final MembershipStatus status, final MembershipHow how, final String note) {
-        final Membership membership = memberships.findById(id)
-                .orElseThrow(() -> new IllegalArgumentException("Unknown membership " + id));
+        final Membership membership = locked(id);
 
-        return record(Holder.of(membership), membership.getType(), membership.getYear(), membership.isLifetime(), status, how, note);
+        return write(Holder.of(membership), membership.getType(), membership.getYear(), membership.isLifetime(), status, how, note);
+    }
+
+    /**
+     * The membership is paid.
+     *
+     * @param lifetime whether what was paid for is a life membership, from its year
+     */
+    @Transactional
+    public Membership paid(final String id, final boolean lifetime, final MembershipHow how, final String note) {
+        final Membership membership = locked(id);
+
+        return write(Holder.of(membership), membership.getType(), membership.getYear(), lifetime, MembershipStatus.PAID, how, note);
+    }
+
+    private Membership locked(final String id) {
+        return memberships.findLockedById(id).orElseThrow(() -> new IllegalArgumentException("Unknown membership " + id));
     }
 
     /**

@@ -152,7 +152,7 @@ public class ApplicationService {
 
         if (user != null) {
             send(user, "mail.application.rejected.subject", "mail.application.rejected.body",
-                    application.getDecisionMessage() == null ? "" : mailer.text(Locale.of("sv"), "mail.application.message", application.getDecisionMessage()));
+                    application.getDecisionMessage() == null ? "" : mailer.text(Mailer.localeOf(user.locale()), "mail.application.message", application.getDecisionMessage()));
         }
         return item(application, user == null ? null : user.email());
     }

@@ -119,7 +119,7 @@ public class PersonalLinkService {
      */
     @Transactional
     public boolean report(final String token, final String paidBy) {
-        final Optional<PaymentRequest> request = resolve(token);
+        final Optional<PaymentRequest> request = link(token).flatMap(link -> requests.findLockedByPk(link.getRequestPk()));
 
         if (request.isEmpty() || !request.get().isPayable()) {
             return request.isPresent();
@@ -147,11 +147,14 @@ public class PersonalLinkService {
     }
 
     private Optional<PaymentRequest> resolve(final String token) {
+        return link(token).flatMap(link -> requests.findById(link.getRequestPk()));
+    }
+
+    private Optional<PersonalLink> link(final String token) {
         if (token == null || token.length() < 40 || token.length() > 100) {
             return Optional.empty();
         }
-        return links.findByTokenHash(hash(token)).filter(link -> link.getExpiresAt().isAfter(clock.instant()))
-                .flatMap(link -> requests.findById(link.getRequestPk()));
+        return links.findByTokenHash(hash(token)).filter(link -> link.getExpiresAt().isAfter(clock.instant()));
     }
 
     static String hash(final String token) {

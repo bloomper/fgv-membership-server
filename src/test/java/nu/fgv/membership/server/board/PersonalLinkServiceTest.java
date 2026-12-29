@@ -68,6 +68,7 @@ class PersonalLinkServiceTest {
         when(links.findByTokenHash(anyString())).thenAnswer(call -> saved.stream().filter(link -> PersonalLinkService.hash("x").length() > 0
                 && java.util.Objects.equals(ReflectionTestUtils.getField(link, "tokenHash"), call.getArgument(0))).findFirst());
         when(requests.findById(7L)).thenReturn(Optional.of(request));
+        when(requests.findLockedByPk(7L)).thenReturn(Optional.of(request));
         when(payments.remaining(request)).thenReturn(200);
         when(payments.yearsOf(request)).thenReturn(List.of(2027));
     }

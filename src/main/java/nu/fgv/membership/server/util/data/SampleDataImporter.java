@@ -220,7 +220,7 @@ public class SampleDataImporter implements ApplicationRunner {
 
     private void clear() {
         // Children first. Settings (default access, app_setting) are configuration and stay.
-        for (final String table : List.of("payment", "bank_transaction", "bank_format", "personal_link", "payment_request_membership",
+        for (final String table : List.of("refund_membership", "refund", "payment", "bank_transaction", "bank_format", "personal_link", "payment_request_membership",
                 "payment_request", "reminder_email", "reminder_campaign", "reminder_opt_out", "membership_change", "membership",
                 "sync_consumer", "fee_level", "external_payment", "audit_entry", "application", "registration", "access_change")) {
             jdbc.update("DELETE FROM " + table);

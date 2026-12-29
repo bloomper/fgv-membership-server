@@ -78,6 +78,9 @@ public class BankTransaction {
     @Column(name = "dismissed_at")
     private @Nullable Instant dismissedAt;
 
+    @Column(name = "released_at")
+    private @Nullable Instant releasedAt;
+
     protected BankTransaction() {
     }
 
@@ -95,6 +98,15 @@ public class BankTransaction {
 
     public void matched() {
         this.status = TransactionStatus.MATCHED;
+        this.releasedAt = null;
+    }
+
+    /**
+     * The payment it was matched to was undone: it is free to be matched again, and kept as long as a new one.
+     */
+    public void release(final Instant now) {
+        this.status = TransactionStatus.UNMATCHED;
+        this.releasedAt = now;
     }
 
     /**
@@ -148,6 +160,13 @@ public class BankTransaction {
 
     public @Nullable String getFileName() {
         return fileName;
+    }
+
+    /**
+     * @return when a payment it was matched to was undone, or null when that has not happened since it was last matched
+     */
+    public @Nullable Instant getReleasedAt() {
+        return releasedAt;
     }
 
     public Instant getImportedAt() {

@@ -59,6 +59,9 @@ public class Registration {
     @Column(length = 500)
     private String message;
 
+    @Column(name = "new_address", nullable = false)
+    private boolean newAddress;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt = Instant.now();
 
@@ -70,6 +73,31 @@ public class Registration {
         this.tokenHash = tokenHash;
         this.expiresAt = expiresAt;
         this.message = message;
+    }
+
+    /**
+     * For an account that has confirmed an address before and got a new one from an administrator.
+     */
+    public static Registration forNewAddress(final String keycloakUserId, final String tokenHash, final Instant expiresAt, final String message) {
+        final Registration registration = new Registration(keycloakUserId, tokenHash, expiresAt, message);
+
+        registration.newAddress = true;
+        return registration;
+    }
+
+    /**
+     * @return whether it only confirms a new address of an account that was there already
+     */
+    public boolean isNewAddress() {
+        return newAddress;
+    }
+
+    /**
+     * Counts the days until an unconfirmed account is removed from now: the address was wrong, so its owner has not had a
+     * chance to confirm it.
+     */
+    public void startOver(final Instant now) {
+        this.createdAt = now;
     }
 
     public String getKeycloakUserId() {

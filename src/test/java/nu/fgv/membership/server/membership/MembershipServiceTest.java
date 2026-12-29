@@ -151,4 +151,35 @@ class MembershipServiceTest {
         verify(changes).save(change.capture());
         assertThat(change.getValue().isLifetime()).isTrue();
     }
+
+    @Test
+    void aMembershipThatIsAskedForAnewIsNoLongerAFamilysOrASupportMembership() {
+        final Membership earlier = new Membership(SPEXARE, "FGV", 2026, clock.instant());
+
+        earlier.update(false, MembershipStatus.CANCELLED, null, null, clock.instant());
+        earlier.setFamilyId("family-1");
+        earlier.setSupport(true);
+        when(memberships.findBySpexareIdAndTypeAndYear(SPEXARE, "FGV", 2026)).thenReturn(Optional.of(earlier));
+
+        service.record(SPEXARE, "FGV", 2026, false, MembershipStatus.PENDING, null, null);
+
+        assertThat(earlier.getFamilyId()).isNull();
+        assertThat(earlier.isSupport()).isFalse();
+    }
+
+    @Test
+    void payingSaysWhetherItIsForLifeAndKeepsTheFamily() {
+        final Membership pending = new Membership(SPEXARE, "FGV", 2026, clock.instant());
+
+        pending.update(true, MembershipStatus.PENDING, null, null, clock.instant());
+        pending.setFamilyId("family-1");
+        when(memberships.findLockedById(pending.getId())).thenReturn(Optional.of(pending));
+        when(memberships.findBySpexareIdAndTypeAndYear(SPEXARE, "FGV", 2026)).thenReturn(Optional.of(pending));
+
+        service.paid(pending.getId(), false, MembershipHow.SWISH, null);
+
+        assertThat(pending.getStatus()).isEqualTo(MembershipStatus.PAID);
+        assertThat(pending.isLifetime()).isFalse();
+        assertThat(pending.getFamilyId()).isEqualTo("family-1");
+    }
 }

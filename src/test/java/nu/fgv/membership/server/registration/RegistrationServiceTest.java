@@ -159,4 +159,72 @@ class RegistrationServiceTest {
         assertThat(service.removeUnverified()).isEqualTo(1);
         assertThat(keycloak.users).doesNotContainKey(stale.id()).containsKey(verified.id());
     }
+
+    @Test
+    void an_approved_account_and_one_with_a_new_address_are_never_removed_only_their_links() {
+        final KeycloakUser migrated = keycloak.addUser("migrated@example.com", false, false);
+        final KeycloakUser moved = keycloak.addUser("moved@example.com", true, false);
+        final Registration resent = new Registration(migrated.id(), "h1", clock.instant(), null);
+        final Registration change = Registration.forNewAddress(moved.id(), "h2", clock.instant(), null);
+
+        when(repository.findByVerifiedAtIsNullAndCreatedAtBefore(any())).thenReturn(List.of(resent, change));
+
+        assertThat(service.removeUnverified()).isZero();
+        assertThat(keycloak.users).containsKeys(migrated.id(), moved.id());
+        verify(repository).delete(resent);
+        verify(repository).delete(change);
+    }
+
+    @Test
+    void a_new_address_is_only_confirmed_with_no_password_to_choose_and_nobody_told() {
+        final KeycloakUser user = keycloak.addUser("ny@example.com", true, false);
+
+        when(repository.findByTokenHash(RegistrationService.hash("new"))).thenReturn(
+                Optional.of(Registration.forNewAddress(user.id(), RegistrationService.hash("new"), clock.instant().plusSeconds(60), null)));
+
+        assertThat(service.verify("new")).isTrue();
+        assertThat(keycloak.users.get(user.id()).emailVerified()).isTrue();
+        assertThat(keycloak.passwordEmails).isEmpty();
+        verify(accessMails, never()).newUser(any(), any(), any(), any());
+    }
+
+    @Test
+    void a_registrant_whose_wrong_address_is_corrected_goes_on_registering_and_the_old_link_stops_working() {
+        final KeycloakUser user = keycloak.addUser("fel@example.com", true, false);
+        final Registration registration = new Registration(user.id(), RegistrationService.hash("old"), clock.instant().plusSeconds(60), "Hej");
+
+        when(repository.findFirstByKeycloakUserIdOrderByCreatedAtDesc(user.id())).thenReturn(Optional.of(registration));
+
+        final RegistrationService.Link link = service.newAddressLink(user.id(), false);
+
+        assertThat(link.newAddress()).isFalse();
+        assertThat(org.springframework.test.util.ReflectionTestUtils.getField(registration, "tokenHash")).isEqualTo(RegistrationService.hash(link.token()));
+        assertThat(registration.getCreatedAt()).isEqualTo(clock.instant());
+        verify(repository, never()).save(any());
+    }
+
+    @Test
+    void a_verified_account_gets_a_link_of_its_own_that_keeps_the_message() {
+        final KeycloakUser user = keycloak.addUser("ada@example.com", false, true);
+        final Registration registration = new Registration(user.id(), RegistrationService.hash("old"), clock.instant(), "Hej");
+
+        registration.markVerified();
+        when(repository.findFirstByKeycloakUserIdOrderByCreatedAtDesc(user.id())).thenReturn(Optional.of(registration));
+
+        assertThat(service.newAddressLink(user.id(), true).newAddress()).isTrue();
+
+        final ArgumentCaptor<Registration> saved = ArgumentCaptor.forClass(Registration.class);
+
+        verify(repository).save(saved.capture());
+        assertThat(saved.getValue().isNewAddress()).isTrue();
+        assertThat(saved.getValue().getMessage()).isEqualTo("Hej");
+    }
+
+    @Test
+    void a_mail_that_cannot_be_sent_does_not_undo_the_new_address() {
+        org.mockito.Mockito.doThrow(new org.springframework.mail.MailSendException("down")).when(sender).send(any(SimpleMailMessage.class));
+
+        org.assertj.core.api.Assertions.assertThatCode(() -> service.sendNewAddressLink("ny@example.com", "sv", new RegistrationService.Link("t", true)))
+                .doesNotThrowAnyException();
+    }
 }
