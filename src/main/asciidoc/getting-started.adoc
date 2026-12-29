@@ -115,7 +115,7 @@ Client roles on `fgv-membership`:
 |Includes `USER`: members and their counts, renewal reminders, waivers, applications, family members, the member list as Excel
 
 |`TREASURER`
-|Includes `BOARD`: records payments, imports and matches bank statements, undoes payments, the year's payments as Excel
+|Includes `BOARD`: records payments, imports and matches bank statements, undoes payments, records refunds, the year's payments as Excel
 
 |`ADMIN`
 |Includes `TREASURER`: users and their access, fees, settings, bank formats, default access, maintenance, the audit log

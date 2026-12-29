@@ -28,5 +28,5 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
 
     java.util.Optional<Payment> findById(String id);
 
-    java.util.List<Payment> findByRecordedAtGreaterThanEqualOrderByRecordedAtDesc(java.time.Instant since);
+    java.util.List<Payment> findByRecordedAtGreaterThanEqualAndRecordedAtLessThanOrderByRecordedAtDesc(java.time.Instant from, java.time.Instant before);
 }

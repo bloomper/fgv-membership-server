@@ -82,11 +82,12 @@ public interface PaymentRequestRepository extends JpaRepository<PaymentRequest, 
 
     /**
      * @param requestPk the request that is left out
-     * @return whether another request that is paid pays for the membership too
+     * @return whether another request that is paid, and was not refunded for it, pays for the membership too
      */
     @org.springframework.data.jpa.repository.Query("""
             select count(r) > 0 from PaymentRequest r join r.memberships m
-            where key(m) = :membershipId and r.pk <> :requestPk and r.status = nu.fgv.membership.server.payment.PaymentStatus.MATCHED""")
+            where key(m) = :membershipId and r.pk <> :requestPk and r.status = nu.fgv.membership.server.payment.PaymentStatus.MATCHED
+              and not exists (select f from Refund f join f.endedMembershipIds e where f.requestPk = r.pk and e = :membershipId)""")
     boolean isPaidByAnother(@org.springframework.data.repository.query.Param("membershipId") String membershipId,
                             @org.springframework.data.repository.query.Param("requestPk") Long requestPk);
 

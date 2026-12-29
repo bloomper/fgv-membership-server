@@ -58,6 +58,7 @@ public class PaymentService {
 
     private final PaymentRequestRepository requests;
     private final PaymentRepository payments;
+    private final RefundRepository refunds;
     private final FeeLevelRepository fees;
     private final MembershipService memberships;
     private final MembershipRepository membershipRepository;
@@ -68,12 +69,13 @@ public class PaymentService {
     private final Clock clock;
 
     @SuppressWarnings("java:S107")
-    public PaymentService(final PaymentRequestRepository requests, final PaymentRepository payments, final FeeLevelRepository fees,
+    public PaymentService(final PaymentRequestRepository requests, final PaymentRepository payments, final RefundRepository refunds, final FeeLevelRepository fees,
                           final MembershipService memberships, final MembershipRepository membershipRepository,
                           final SpexregisterClient spexregister, final PaymentMails mails, final PaymentSettings properties,
                           final HolderContacts contacts, final Clock clock) {
         this.requests = requests;
         this.payments = payments;
+        this.refunds = refunds;
         this.fees = fees;
         this.memberships = memberships;
         this.membershipRepository = membershipRepository;
@@ -588,7 +590,8 @@ public class PaymentService {
 
     /**
      * Takes a recorded payment back, until the end of the year it was recorded. The request is open or reported again and
-     * its memberships do not count, unless they were granted or are paid for by another request too.
+     * its memberships do not count, unless they were granted or are paid for by another request too. A payment that was
+     * refunded stays: the refund has to be undone first.
      */
     @Transactional
     public PaymentView undoPayment(final String paymentId) {
@@ -599,6 +602,10 @@ public class PaymentService {
         }
 
         final PaymentRequest request = requests.findLockedByPk(payment.getRequestPk()).orElseThrow();
+        if (!refunds.findByRequestPk(request.getPk()).isEmpty()) {
+            throw new RefusedException("error.payment.refunded", request.getReference());
+        }
+
         final boolean wasCovered = request.getStatus() == PaymentStatus.MATCHED;
 
         payments.delete(payment);
@@ -616,19 +623,25 @@ public class PaymentService {
      * @param reference   the request's reference
      * @param spexareName who it was for
      * @param transaction whether it came from an imported bank transaction
+     * @param requestId   the request it paid for
+     * @param refundable  what can still be paid back of everything paid for the request
+     * @param memberships what the request pays for
      */
     public record PaymentLine(String id, String reference, String spexareName, java.time.LocalDate paidOn, int amount,
                               PaymentHow how,
-                              String note, boolean transaction, String externalReference) {
+                              String note, boolean transaction, String externalReference, String requestId, int refundable,
+                              List<PaymentView.Item> memberships) {
     }
 
     /**
-     * The payments recorded this year, newest first: the ones that can still be undone.
+     * The payments recorded in a year, newest first. This year's can still be undone.
+     *
+     * @param inYear the year, or null for this one
      */
     @Transactional(readOnly = true)
-    public List<PaymentLine> thisYearsPayments() {
-        final Instant start = Year.now(clock.withZone(ZONE)).atDay(1).atStartOfDay(ZONE).toInstant();
-        final List<Payment> found = payments.findByRecordedAtGreaterThanEqualOrderByRecordedAtDesc(start);
+    public List<PaymentLine> recordedPayments(final @Nullable Integer inYear) {
+        final int year = inYear == null ? Year.now(clock.withZone(ZONE)).getValue() : inYear;
+        final List<Payment> found = payments.findByRecordedAtGreaterThanEqualAndRecordedAtLessThanOrderByRecordedAtDesc(startOf(year), startOf(year + 1));
         final Map<Long, PaymentRequest> byPk = new java.util.HashMap<>();
 
         found.forEach(payment -> byPk.computeIfAbsent(payment.getRequestPk(), pk -> requests.findById(pk).orElse(null)));
@@ -642,8 +655,16 @@ public class PaymentService {
             return new PaymentLine(payment.getId(), request.getReference(), request.isForRevival() ? request.getPayerLabel()
                     : people.containsKey(request.getHolder()) ? people.get(request.getHolder()).name() : null, payment.getPaidOn(), payment.getAmount(), payment.getHow(),
                     payment.getNote(), payment.getTransactionPk() != null,
-                    request.getExternalReference() == null ? null : request.getExternalSource() + " " + request.getExternalReference());
+                    request.getExternalReference() == null ? null : request.getExternalSource() + " " + request.getExternalReference(),
+                    request.getId(), request.isPayable() ? 0 : paidSoFar(request) - refunded(request), items(request));
         }).toList();
+    }
+
+    /**
+     * @return when a year starts, in Swedish time
+     */
+    static Instant startOf(final int year) {
+        return Year.of(year).atDay(1).atStartOfDay(ZONE).toInstant();
     }
 
     /**
@@ -727,6 +748,10 @@ public class PaymentService {
 
     private int paidSoFar(final PaymentRequest request) {
         return payments.findByRequestPk(request.getPk()).stream().mapToInt(Payment::getAmount).sum();
+    }
+
+    private int refunded(final PaymentRequest request) {
+        return refunds.findByRequestPk(request.getPk()).stream().mapToInt(Refund::getAmount).sum();
     }
 
     /**
@@ -954,7 +979,7 @@ public class PaymentService {
         throw new IllegalStateException("Could not make a free reference");
     }
 
-    private static MembershipHow membershipHow(final PaymentHow how) {
+    static MembershipHow membershipHow(final PaymentHow how) {
         return switch (how) {
             case SWISH -> MembershipHow.SWISH;
             case BANK_TRANSFER -> MembershipHow.BANK_TRANSFER;
@@ -970,11 +995,18 @@ public class PaymentService {
         return new PaymentView.Payee(properties.swishNumber(), properties.bankgiro(), properties.bankAccount(), properties.payeeName());
     }
 
-    private PaymentView view(final PaymentRequest request, final Spexare spexare) {
-        final List<PaymentView.Item> items = request.getMembershipIds().stream()
+    /**
+     * @return what a request pays for, by year
+     */
+    List<PaymentView.Item> items(final PaymentRequest request) {
+        return request.getMembershipIds().stream()
                 .map(id -> membershipRepository.findById(id).orElse(null)).filter(java.util.Objects::nonNull)
                 .sorted(java.util.Comparator.comparingInt(Membership::getYear))
                 .map(m -> new PaymentView.Item(m.getId(), m.getYear(), request.isForLife(m.getId()), m.getStatus().name(), m.getSpexareId(), m.getFamilyId() != null)).toList();
+    }
+
+    private PaymentView view(final PaymentRequest request, final Spexare spexare) {
+        final List<PaymentView.Item> items = items(request);
 
         return new PaymentView(request.getId(), request.getReference(), request.getAmount(), request.getStatus(), request.getCreatedAt(),
                 request.getReportedAt(), request.getPaidBy(), request.getSpexareId(),
@@ -982,6 +1014,6 @@ public class PaymentService {
                 payee(), null, paidSoFar(request),
                 request.getFamilyNote(), request.getFamilyId() != null,
                 request.getFamilyId() != null && items.stream().map(PaymentView.Item::spexareId).distinct().count() < 2,
-                request.getExternalSource(), request.getExternalReference());
+                request.getExternalSource(), request.getExternalReference(), refunded(request));
     }
 }

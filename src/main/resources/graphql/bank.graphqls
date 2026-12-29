@@ -11,8 +11,8 @@ extend type Query {
     unmatchedTransactions: [BankTransaction!]!
     "TREASURER. Requests a transaction could be for: a mistyped reference, or the same amount and a payer who resembles the member."
     transactionSuggestions(id: ID!): [TransactionSuggestion!]!
-    "TREASURER. This year's recorded payments, newest first; they can be undone until the year ends."
-    paymentsThisYear: [PaymentLine!]!
+    "TREASURER. The payments recorded in a year (this one when year is left out), newest first. This year's can be undone until the year ends."
+    paymentsThisYear(year: Int): [PaymentLine!]!
 }
 
 extend type Mutation {
@@ -29,7 +29,7 @@ extend type Mutation {
     matchTransaction(id: ID!, requestIds: [ID!]!): BankTransaction!
     "TREASURER. Not a membership payment: its text and payer are deleted."
     dismissTransaction(id: ID!): BankTransaction!
-    "TREASURER. Takes a payment back, in the year it was recorded."
+    "TREASURER. Takes a payment back, in the year it was recorded. Refused while there are refunds of it."
     undoPayment(id: ID!): Boolean!
     "ADMIN. Creates a bank format, or changes one when id is given."
     bankFormatSave(input: BankFormatInput!): BankFormat!
@@ -113,4 +113,10 @@ type PaymentLine {
     transaction: Boolean!
     "Paid in another application: which one and its id for the payment"
     externalReference: String
+    "The request it paid for"
+    requestId: ID!
+    "What can still be paid back of everything that was paid for the request, in whole kronor"
+    refundable: Int!
+    "What the request pays for"
+    memberships: [PaymentItem!]!
 }

@@ -78,7 +78,7 @@ class PaymentServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new PaymentService(requests, payments, fees, membershipService, membershipRepository, spexregister, mails, properties,
+        service = new PaymentService(requests, payments, mock(RefundRepository.class), fees, membershipService, membershipRepository, spexregister, mails, properties,
                 new HolderContacts(spexregister, keycloak), clock);
         ordinary2026 = fee(2026, false, "Ordinarie", 200);
         ordinary2027 = fee(2027, false, "Ordinarie", 200);

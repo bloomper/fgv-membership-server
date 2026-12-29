@@ -91,8 +91,8 @@ public class BankGraphqlApi {
 
     @QueryMapping
     @PreAuthorize(TREASURER)
-    public List<PaymentService.PaymentLine> paymentsThisYear() {
-        return payments.thisYearsPayments();
+    public List<PaymentService.PaymentLine> paymentsThisYear(@Argument final Integer year) {
+        return payments.recordedPayments(year);
     }
 
     @MutationMapping

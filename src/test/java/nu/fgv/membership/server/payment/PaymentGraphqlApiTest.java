@@ -37,7 +37,7 @@ class PaymentGraphqlApiTest {
 
     private static PaymentView view(final PaymentStatus status, final int amount, final int paid) {
         return new PaymentView("r1", "FGV27K7QX", amount, status, Instant.EPOCH, null, null, null, null, List.of(), null, null, paid,
-                null, false, false, null, null);
+                null, false, false, null, null, 0);
     }
 
     @Test

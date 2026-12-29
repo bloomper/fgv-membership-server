@@ -92,7 +92,7 @@ public abstract class AbstractIntegrationTest {
     private static final Map<String, String> SECRETS = clientSecrets();
     private static final Map<String, String> TOKENS = new ConcurrentHashMap<>();
     // Children before parents
-    private static final List<String> TABLES = List.of("personal_link", "payment", "payment_request_membership", "payment_request", "bank_transaction",
+    private static final List<String> TABLES = List.of("personal_link", "refund_membership", "refund", "payment", "payment_request_membership", "payment_request", "bank_transaction",
             "bank_format", "reminder_email", "reminder_campaign", "reminder_opt_out", "audit_entry", "application", "external_payment",
             "default_access", "app_setting", "import_key", "membership_change", "membership", "sync_consumer", "fee_level", "registration", "access_change",
             "pending_approval", "account_status");
