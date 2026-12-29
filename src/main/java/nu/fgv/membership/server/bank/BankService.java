@@ -130,7 +130,7 @@ public class BankService {
      */
     private boolean matchByReference(final String actor, final BankTransaction transaction) {
         for (final String reference : ReferenceFinder.valid(transaction.getText())) {
-            final PaymentRequest request = requests.findByReference(reference).orElse(null);
+            final PaymentRequest request = requests.findLockedByReference(reference).orElse(null);
 
             if (request != null && request.isPayable() && transaction.kronor() >= remaining(request)) {
                 payments.recordPayment(actor, request.getId(), transaction.getBookedOn(), transaction.kronor(), howOf(transaction),
@@ -202,7 +202,7 @@ public class BankService {
         int left = transaction.kronor();
 
         for (int i = 0; i < requestIds.size(); i++) {
-            final PaymentRequest request = requests.findById(requestIds.get(i)).orElseThrow(() -> new IllegalArgumentException("Unknown request"));
+            final PaymentRequest request = requests.findLockedById(requestIds.get(i)).orElseThrow(() -> new IllegalArgumentException("Unknown request"));
 
             if (request.getStatus() == PaymentStatus.MATCHED) {
                 if (requestIds.size() > 1) {

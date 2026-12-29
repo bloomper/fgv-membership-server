@@ -22,6 +22,7 @@ import nu.fgv.membership.server.membership.MembershipHow;
 import nu.fgv.membership.server.membership.MembershipRepository;
 import nu.fgv.membership.server.membership.MembershipService;
 import nu.fgv.membership.server.membership.MembershipStatus;
+import nu.fgv.membership.server.util.graphql.RefusedException;
 import org.jspecify.annotations.Nullable;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
@@ -143,6 +144,10 @@ public class PaymentService {
     /**
      * As {@link #request(String, String, List, String, List)}, for any holder. The kind follows the holder (spec 4.2): a
      * spexare pays standard, family or life fees, an account only support fees.
+     *
+     * <p>One request at a time pays for a membership (spec 4.3): the holder's own earlier request for one of the years is
+     * replaced when nothing has happened to it, and refused a second one when it is reported or partly paid, or when the
+     * year is on somebody else's request.
      */
     @Transactional
     public PaymentView request(final Holder holder, final String createdBy, final List<String> feeLevelIds, final String familyNote,
@@ -152,29 +157,32 @@ public class PaymentService {
         }
 
         final String spexareId = holder.spexareId();
-
         final int thisYear = Year.now(clock.withZone(ZONE)).getValue();
         final Set<String> membershipIds = new LinkedHashSet<>();
         final Set<Integer> years = new LinkedHashSet<>();
         final List<String> others = familyMemberIds == null ? List.of() : familyMemberIds.stream().filter(id -> !id.equals(spexareId)).distinct().toList();
         final String familyId = UUID.randomUUID().toString();
         int total = 0;
-        boolean lifetimeChosen = false;
+        String lifetimeId = null;
         boolean family = false;
 
-        for (final String id : new LinkedHashSet<>(feeLevelIds)) {
-            final FeeLevel level = fees.findById(id).orElseThrow(() -> new IllegalArgumentException("Unknown fee " + id));
+        lock(java.util.stream.Stream.concat(java.util.stream.Stream.of(holder), others.stream().map(Holder::spexare)).toList());
 
+        // A life fee last: it starts after the years that are paid for in the same request
+        final List<FeeLevel> levels = new LinkedHashSet<>(feeLevelIds).stream()
+                .map(id -> fees.findById(id).orElseThrow(() -> new IllegalArgumentException("Unknown fee " + id)))
+                .sorted(java.util.Comparator.comparing(FeeLevel::isLifetime)).toList();
+
+        for (final FeeLevel level : levels) {
             if (level.isRetired()) {
                 throw new IllegalArgumentException("That fee is no longer offered");
             }
 
-            final int year = level.isLifetime() ? lifetimeStart(holder, level, thisYear) : level.getYear();
+            final int year = level.isLifetime() ? lifetimeStart(holder, level.getType(), thisYear, years) : level.getYear();
 
-            if (level.isLifetime() ? lifetimeChosen : !years.add(year)) {
+            if (level.isLifetime() ? lifetimeId != null : !years.add(year)) {
                 throw new IllegalArgumentException("Pick one fee for each year");
             }
-            lifetimeChosen |= level.isLifetime();
             refuseKindForHolder(holder, level);
             refuseIfMember(holder, level, year);
             if (level.isFamily()) {
@@ -183,12 +191,17 @@ public class PaymentService {
                     throw new IllegalArgumentException("A family can have at most %d members".formatted(MAX_FAMILY));
                 }
                 others.forEach(other -> refuseIfMember(Holder.spexare(other), level, year));
+                others.forEach(other -> makeWay(Holder.spexare(other), level.getType(), year, holder));
             }
+            makeWay(holder, level.getType(), year, holder);
 
             final Membership payer = memberships.record(holder, level.getType(), year, level.isLifetime(), MembershipStatus.PENDING, null, null);
 
             membershipIds.add(payer.getId());
             payer.setSupport(level.isSupport());
+            if (level.isLifetime()) {
+                lifetimeId = payer.getId();
+            }
             if (level.isFamily()) {
                 payer.setFamilyId(familyId);
                 for (final String other : others) {
@@ -203,10 +216,57 @@ public class PaymentService {
 
         final PaymentRequest request = new PaymentRequest(newReference(thisYear), holder, total, createdBy, membershipIds, clock.instant());
 
+        if (lifetimeId != null) {
+            request.addLifetime(lifetimeId);
+        }
         if (family) {
             request.family(familyId, familyNote == null || familyNote.isBlank() ? null : familyNote.strip().substring(0, Math.min(500, familyNote.strip().length())));
         }
         return view(requests.save(request), null);
+    }
+
+    /**
+     * Locks what the holders hold, always in the same order, before anything about them is read.
+     */
+    private void lock(final List<Holder> holders) {
+        holders.stream().distinct().sorted(java.util.Comparator.comparing(Holder::id)).forEach(membershipRepository::findLockedByHolder);
+    }
+
+    /**
+     * Makes way for a new request for somebody's membership of a year. The payer's own earlier request is dropped when
+     * nothing has happened to it. One that is reported or partly paid stays, since its money may be on its way, and so
+     * does somebody else's (a family's or a revival's): the new request is then refused.
+     */
+    private void makeWay(final Holder whose, final String type, final int year, final Holder payer) {
+        final List<String> ids = membershipRepository.findByHolder(whose).stream()
+                .filter(existing -> existing.getType().equals(type) && existing.getYear() == year)
+                .flatMap(existing -> requests.findPayableIdsOn(existing.getId()).stream()).toList();
+
+        for (final String id : ids) {
+            final PaymentRequest earlier = findForUpdate(id);
+
+            if (!earlier.isPayable()) {
+                continue;
+            }
+            if (!payer.equals(earlier.getHolder())) {
+                throw new RefusedException("error.request.other", earlier.getReference());
+            }
+            if (earlier.getStatus() == PaymentStatus.REPORTED || paidSoFar(earlier) > 0) {
+                throw new RefusedException("error.request.under-way", earlier.getReference());
+            }
+            drop(earlier);
+        }
+    }
+
+    /**
+     * Whether somebody else has been asked to pay for the holder's membership of a year: a family's payer or a revival. The
+     * holder cannot be asked too until that request is paid or cancelled.
+     */
+    @Transactional(readOnly = true)
+    public boolean isOnAnothersRequest(final Holder holder, final int year) {
+        return membershipRepository.findByHolder(holder).stream().filter(existing -> existing.getYear() == year)
+                .flatMap(existing -> requests.findPayableIdsOn(existing.getId()).stream())
+                .anyMatch(id -> !holder.equals(find(id).getHolder()));
     }
 
     /**
@@ -229,7 +289,7 @@ public class PaymentService {
         }
 
         final FeeLevel level = fees.findById(feeLevelId).orElseThrow(() -> new IllegalArgumentException("Unknown fee " + feeLevelId));
-        final int year = level.isLifetime() ? lifetimeStart(holder, level, Year.now(clock.withZone(ZONE)).getValue()) : level.getYear();
+        final int year = level.isLifetime() ? lifetimeStart(holder, level.getType(), Year.now(clock.withZone(ZONE)).getValue(), Set.of()) : level.getYear();
 
         refuseKindForHolder(holder, level);
         if (level.isFamily()) {
@@ -260,15 +320,17 @@ public class PaymentService {
     /**
      * A life membership starts in the first year from this one that the holder's yearly memberships of its type do not
      * cover already: someone who has paid for this year gets it from next year (spec 4.1).
+     *
+     * @param paidFor the years that are paid for in the same request
      */
-    private int lifetimeStart(final Holder holder, final FeeLevel level, final int thisYear) {
+    private int lifetimeStart(final Holder holder, final String type, final int thisYear, final Set<Integer> paidFor) {
         final Set<Integer> covered = membershipRepository.findByHolder(holder).stream()
-                .filter(existing -> existing.getType().equals(level.getType()) && existing.counts() && !existing.isLifetime())
+                .filter(existing -> existing.getType().equals(type) && existing.counts() && !existing.isLifetime())
                 .map(Membership::getYear)
                 .collect(java.util.stream.Collectors.toSet());
         int year = thisYear;
 
-        while (covered.contains(year)) {
+        while (covered.contains(year) || paidFor.contains(year)) {
             year++;
         }
         return year;
@@ -282,8 +344,9 @@ public class PaymentService {
     }
 
     /**
-     * Attaches family members to a family request, by the board: they get the membership too, in the state the payer's is
-     * in (so paid when the request is paid). Members who already are members that year are refused.
+     * Attaches family members to a family request, by the board: they get the membership too, in the state the request is
+     * in (so paid when the request is paid). Those who already are members that year, or are on another request that can
+     * still be paid, are refused.
      */
     @Transactional
     public PaymentView addFamilyMembers(final String requestId, final List<String> spexareIds) {
@@ -295,6 +358,8 @@ public class PaymentService {
         if (request.getStatus() == PaymentStatus.CANCELLED) {
             throw new IllegalStateException("The request is cancelled");
         }
+
+        lock(spexareIds.stream().map(Holder::spexare).toList());
 
         final List<Membership> payers = request.getMembershipIds().stream().map(id -> membershipRepository.findById(id).orElse(null))
                 .filter(java.util.Objects::nonNull).filter(m -> m.getSpexareId().equals(request.getSpexareId())).toList();
@@ -317,13 +382,27 @@ public class PaymentService {
                     throw new IllegalArgumentException("Already a member for " + payer.getYear());
                 }
 
-                final Membership member = memberships.record(Holder.spexare(id), payer.getType(), payer.getYear(), false, payer.getStatus(), payer.getHow(), payer.getNote());
+                makeWay(Holder.spexare(id), payer.getType(), payer.getYear(), request.getHolder());
+
+                // The request's state, not the payer's: a payer who was granted a free membership meanwhile does not give it away
+                final boolean paid = payer.getStatus() == MembershipStatus.PAID;
+                final Membership member = memberships.record(Holder.spexare(id), payer.getType(), payer.getYear(), false, familyStatus(request, payer),
+                        paid ? payer.getHow() : null, paid ? payer.getNote() : null);
 
                 member.setFamilyId(request.getFamilyId());
-                request.getMembershipIds().add(member.getId());
+                request.addMembership(member.getId());
             }
         }
         return view(request, null);
+    }
+
+    private static MembershipStatus familyStatus(final PaymentRequest request, final Membership payer) {
+        return switch (request.getStatus()) {
+            case OPEN -> MembershipStatus.PENDING;
+            case REPORTED -> MembershipStatus.REPORTED;
+            case MATCHED -> payer.getStatus() == MembershipStatus.CANCELLED ? MembershipStatus.CANCELLED : MembershipStatus.PAID;
+            case CANCELLED -> MembershipStatus.CANCELLED;
+        };
     }
 
     /**
@@ -369,6 +448,7 @@ public class PaymentService {
         final java.util.Optional<Spexare> contact = contacts.of(holder);
         final String payer = contact.map(Spexare::name).orElse(holder.id());
 
+        lock(List.of(holder));
         if (membershipRepository.findByHolder(holder).stream().anyMatch(existing -> existing.getType().equals(properties.membershipType())
                 && existing.counts() && (existing.isLifetime() && existing.getYear() <= year || existing.getYear() == year))) {
             mails.adminNotice(PaymentMails.Event.ALREADY_MEMBER, payer, amount, note, String.valueOf(year), note);
@@ -382,6 +462,9 @@ public class PaymentService {
 
         final PaymentRequest request = new PaymentRequest(newReference(year), holder, amount, actor, Set.of(membership.getId()), clock.instant());
 
+        if (lifetime) {
+            request.addLifetime(membership.getId());
+        }
         request.matched();
         request.external(source, reference);
         requests.save(request);
@@ -454,8 +537,7 @@ public class PaymentService {
 
         if (covered) {
             request.matched();
-            request.getMembershipIds().forEach(id -> memberships.setStatus(id, MembershipStatus.PAID,
-                    request.isForRevival() ? MembershipHow.REVIVAL : membershipHow(how), note));
+            request.getMembershipIds().forEach(id -> pay(request, id, request.isForRevival() ? MembershipHow.REVIVAL : membershipHow(how), note));
         }
 
         final PaymentView view = view(request, null);
@@ -464,6 +546,31 @@ public class PaymentService {
             contacts.of(request.getHolder()).ifPresent(spexare -> mails.receipt(spexare, view));
         }
         return view;
+    }
+
+    /**
+     * Gives what the request bought. A membership that counts already, since it was granted or paid for otherwise after the
+     * request was made, is left as it is; a life membership bought by someone who has such a yearly one starts after it.
+     */
+    private void pay(final PaymentRequest request, final String membershipId, final MembershipHow how, final @Nullable String note) {
+        final Membership membership = lockedMembership(membershipId);
+        final boolean forLife = request.isForLife(membershipId);
+
+        if (!membership.counts()) {
+            memberships.paid(membershipId, forLife, how, note);
+        } else if (forLife && !membership.isLifetime()) {
+            final Holder holder = Holder.of(membership);
+            final int start = lifetimeStart(holder, membership.getType(), membership.getYear(), Set.of());
+
+            if (membershipRepository.findByHolder(holder).stream().noneMatch(existing -> existing.counts() && existing.isLifetime()
+                    && existing.getType().equals(membership.getType()) && existing.getYear() <= start)) {
+                request.moveLifetime(membershipId, memberships.record(holder, membership.getType(), start, true, MembershipStatus.PAID, how, note).getId());
+            }
+        }
+    }
+
+    private Membership lockedMembership(final String id) {
+        return membershipRepository.findLockedById(id).orElseThrow(() -> new IllegalArgumentException("Unknown membership " + id));
     }
 
     /**
@@ -481,7 +588,7 @@ public class PaymentService {
 
     /**
      * Takes a recorded payment back, until the end of the year it was recorded. The request is open or reported again and
-     * its memberships do not count.
+     * its memberships do not count, unless they were granted or are paid for by another request too.
      */
     @Transactional
     public PaymentView undoPayment(final String paymentId) {
@@ -491,14 +598,16 @@ public class PaymentService {
             throw new IllegalStateException("A payment can only be undone in the year it was recorded");
         }
 
-        final PaymentRequest request = requests.findById(payment.getRequestPk()).orElseThrow();
+        final PaymentRequest request = requests.findLockedByPk(payment.getRequestPk()).orElseThrow();
         final boolean wasCovered = request.getStatus() == PaymentStatus.MATCHED;
 
         payments.delete(payment);
         if (wasCovered && paidSoFar(request) < request.getAmount()) {
             request.reopen();
-            request.getMembershipIds().forEach(id -> memberships.setStatus(id, request.getStatus() == PaymentStatus.REPORTED
-                    ? MembershipStatus.REPORTED : MembershipStatus.PENDING, null, null));
+            request.getMembershipIds().stream()
+                    .filter(id -> lockedMembership(id).getStatus() == MembershipStatus.PAID && !requests.isPaidByAnother(id, request.getPk()))
+                    .forEach(id -> memberships.setStatus(id, request.getStatus() == PaymentStatus.REPORTED
+                            ? MembershipStatus.REPORTED : MembershipStatus.PENDING, null, null));
         }
         return view(request, null);
     }
@@ -555,13 +664,15 @@ public class PaymentService {
 
     /**
      * Marks the request as reported. The treasurers are told the first time only: saying it again (a second click, or
-     * the personal link opened twice) changes who paid but sends no new email.
+     * the personal link opened twice) changes who paid but sends no new email. A membership that counts already is left
+     * as it is.
      */
     private PaymentView reported(final PaymentRequest request, final @Nullable String paidBy) {
         final boolean first = request.getStatus() != PaymentStatus.REPORTED;
 
         request.report(paidByOf(paidBy), clock.instant());
-        request.getMembershipIds().forEach(id -> memberships.setStatus(id, MembershipStatus.REPORTED, null, null));
+        request.getMembershipIds().stream().filter(id -> !lockedMembership(id).counts())
+                .forEach(id -> memberships.setStatus(id, MembershipStatus.REPORTED, null, null));
 
         final PaymentView view = view(request, null);
 
@@ -619,7 +730,8 @@ public class PaymentService {
     }
 
     /**
-     * The request is dropped; its memberships are cancelled unless they count.
+     * The request is dropped; its memberships are cancelled unless they count or are on another request that can still be
+     * paid.
      */
     @Transactional
     public PaymentView cancel(final String requestId) {
@@ -628,21 +740,35 @@ public class PaymentService {
         if (!request.isPayable()) {
             throw new IllegalStateException("The request is " + request.getStatus());
         }
-        request.cancel();
-        request.getMembershipIds().forEach(id -> memberships.setStatus(id, MembershipStatus.CANCELLED, null, "Request cancelled"));
+        drop(request);
         return view(request, null);
+    }
+
+    private void drop(final PaymentRequest request) {
+        request.cancel();
+        request.getMembershipIds().stream().filter(id -> !lockedMembership(id).counts() && !requests.isOnOpenRequest(id))
+                .forEach(id -> memberships.setStatus(id, MembershipStatus.CANCELLED, null, "Request cancelled"));
+    }
+
+    /**
+     * @return whether paying the request would still give something: not once everything on it was granted or paid for
+     * otherwise
+     */
+    private boolean isStillNeeded(final PaymentRequest request) {
+        return request.getMembershipIds().stream().anyMatch(id -> membershipRepository.findById(id)
+                .map(membership -> !membership.counts() || request.isForLife(id) && !membership.isLifetime()).orElse(false));
     }
 
     /**
      * Reminds the payers of requests that nothing has happened to: sent once, when the request is older than the
-     * reminder time and neither reported nor matched.
+     * reminder time and neither reported nor matched. A request whose memberships count already is not reminded.
      *
      * @return how many were reminded
      */
     @Transactional
     public int remind() {
         final var due = requests.findByStatusAndReminderSentAtIsNullAndCreatedAtBefore(PaymentStatus.OPEN,
-                clock.instant().minus(properties.reminderAfter())).stream().filter(request -> request.getHolder() != null).toList();
+                clock.instant().minus(properties.reminderAfter())).stream().filter(request -> request.getHolder() != null && isStillNeeded(request)).toList();
 
         if (due.isEmpty()) {
             return 0;
@@ -768,6 +894,7 @@ public class PaymentService {
         final List<String> already = new java.util.ArrayList<>();
         final List<String> requested = new java.util.ArrayList<>();
 
+        lock(spexareIds.stream().map(Holder::spexare).toList());
         for (final String spexareId : new LinkedHashSet<>(spexareIds)) {
             final List<Membership> held = membershipRepository.findBySpexareId(spexareId);
 
@@ -847,7 +974,7 @@ public class PaymentService {
         final List<PaymentView.Item> items = request.getMembershipIds().stream()
                 .map(id -> membershipRepository.findById(id).orElse(null)).filter(java.util.Objects::nonNull)
                 .sorted(java.util.Comparator.comparingInt(Membership::getYear))
-                .map(m -> new PaymentView.Item(m.getId(), m.getYear(), m.isLifetime(), m.getStatus().name(), m.getSpexareId(), m.getFamilyId() != null)).toList();
+                .map(m -> new PaymentView.Item(m.getId(), m.getYear(), request.isForLife(m.getId()), m.getStatus().name(), m.getSpexareId(), m.getFamilyId() != null)).toList();
 
         return new PaymentView(request.getId(), request.getReference(), request.getAmount(), request.getStatus(), request.getCreatedAt(),
                 request.getReportedAt(), request.getPaidBy(), request.getSpexareId(),

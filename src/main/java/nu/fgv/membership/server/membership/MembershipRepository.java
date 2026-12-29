@@ -16,7 +16,11 @@
 
 package nu.fgv.membership.server.membership;
 
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 import java.util.List;
 import java.util.Optional;
@@ -33,6 +37,21 @@ public interface MembershipRepository extends JpaRepository<Membership, Long> {
 
     List<Membership> findBySpexareId(String spexareId);
 
+    /**
+     * The membership with its row locked until the transaction ends, for changing it.
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select m from Membership m where m.id = :id")
+    Optional<Membership> findLockedById(@Param("id") String id);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select m from Membership m where m.spexareId = :spexareId")
+    List<Membership> findLockedBySpexareId(@Param("spexareId") String spexareId);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select m from Membership m where m.accountId = :accountId")
+    List<Membership> findLockedByAccountId(@Param("accountId") String accountId);
+
     Optional<Membership> findByAccountIdAndTypeAndYear(String accountId, String type, int year);
 
     List<Membership> findByAccountId(String accountId);
@@ -42,5 +61,13 @@ public interface MembershipRepository extends JpaRepository<Membership, Long> {
      */
     default List<Membership> findByHolder(final Holder holder) {
         return holder.isSpexare() ? findBySpexareId(holder.spexareId()) : findByAccountId(holder.accountId());
+    }
+
+    /**
+     * Locks what a holder holds until the transaction ends, so that two requests for the same holder at once (a double
+     * click) wait for each other. Read first in the transaction: what is read after it is then as the other one left it.
+     */
+    default List<Membership> findLockedByHolder(final Holder holder) {
+        return holder.isSpexare() ? findLockedBySpexareId(holder.spexareId()) : findLockedByAccountId(holder.accountId());
     }
 }

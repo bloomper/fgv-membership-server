@@ -101,6 +101,7 @@ class PaymentServiceTest {
         when(requests.findById(anyString())).thenAnswer(call -> Optional.ofNullable(stored.get(call.<String>getArgument(0))));
         when(requests.findLockedById(anyString())).thenAnswer(call -> Optional.ofNullable(stored.get(call.<String>getArgument(0))));
         when(membershipRepository.findById(anyString())).thenAnswer(call -> Optional.ofNullable(memberships.get(call.<String>getArgument(0))));
+        when(membershipRepository.findLockedById(anyString())).thenAnswer(call -> Optional.ofNullable(memberships.get(call.<String>getArgument(0))));
         when(membershipRepository.findBySpexareId(SPEXARE)).thenAnswer(call -> new ArrayList<>(memberships.values()));
         when(membershipRepository.findByHolder(any(Holder.class))).thenAnswer(call -> new ArrayList<>(memberships.values().stream()
                 .filter(m -> Holder.of(m).equals(call.getArgument(0))).toList()));
@@ -112,6 +113,12 @@ class PaymentServiceTest {
                     memberships.put(membership.getId(), membership);
                     return membership;
                 });
+        when(membershipService.paid(anyString(), org.mockito.ArgumentMatchers.anyBoolean(), any(), any())).thenAnswer(call -> {
+            final Membership membership = memberships.get(call.<String>getArgument(0));
+
+            membership.update(call.getArgument(1), MembershipStatus.PAID, call.getArgument(2), call.getArgument(3), clock.instant());
+            return membership;
+        });
         when(membershipService.setStatus(anyString(), any(), any(), any())).thenAnswer(call -> {
             final Membership membership = memberships.get(call.<String>getArgument(0));
 
@@ -286,7 +293,7 @@ class PaymentServiceTest {
 
         when(payments.findById(payment.getId())).thenReturn(Optional.of(payment));
         org.mockito.Mockito.doAnswer(call -> paid.remove(call.<Payment>getArgument(0))).when(payments).delete(any(Payment.class));
-        when(requests.findById(payment.getRequestPk())).thenReturn(Optional.of(stored.get(made.id())));
+        when(requests.findLockedByPk(payment.getRequestPk())).thenReturn(Optional.of(stored.get(made.id())));
 
         final PaymentView undone = service.undoPayment(payment.getId());
 
@@ -562,7 +569,7 @@ class PaymentServiceTest {
 
         when(payments.findById(payment.getId())).thenReturn(Optional.of(payment));
         org.mockito.Mockito.doAnswer(call -> paid.remove(call.<Payment>getArgument(0))).when(payments).delete(any(Payment.class));
-        when(requests.findById(payment.getRequestPk())).thenReturn(Optional.of(stored.get(made.id())));
+        when(requests.findLockedByPk(payment.getRequestPk())).thenReturn(Optional.of(stored.get(made.id())));
 
         assertThat(service.undoPayment(payment.getId()).memberships()).extracting(PaymentView.Item::status).containsOnly("PENDING");
     }

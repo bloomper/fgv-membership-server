@@ -326,6 +326,11 @@ public class AccountRuleService {
      */
     private boolean notify(final Unpaid unpaid, final int year, final Notice notice) {
         try {
+            if (payments.isOnAnothersRequest(unpaid.holder(), year)) {
+                log.info("Account {} is not asked to pay for {}: somebody else's request pays for it", unpaid.user().id(), year);
+                return false;
+            }
+
             final Optional<PaymentRequest> request = openRequest(unpaid.holder(), year).or(() -> newRequest(unpaid.holder(), year));
 
             if (request.isEmpty()) {

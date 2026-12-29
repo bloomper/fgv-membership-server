@@ -26,7 +26,7 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.MessageSource;
-import org.springframework.dao.OptimisticLockingFailureException;
+import org.springframework.dao.ConcurrencyFailureException;
 import org.springframework.graphql.execution.DataFetcherExceptionResolverAdapter;
 import org.springframework.graphql.execution.ErrorType;
 import org.springframework.security.access.AccessDeniedException;
@@ -91,7 +91,9 @@ public class GlobalExceptionResolver extends DataFetcherExceptionResolverAdapter
                     localized(ErrorType.UNAUTHORIZED, "error.unauthorized", environment);
             case final KeycloakException _ ->
                     localized(CustomErrorType.DIRECTORY_UNAVAILABLE, "error.directory.unavailable", environment);
-            case final OptimisticLockingFailureException _, final OptimisticLockException _ ->
+            case final RefusedException e -> localized(ErrorType.BAD_REQUEST, e.getMessage(), environment, e.arguments());
+            // Also when the database chose this transaction to give way to another (a deadlock): trying again works
+            case final ConcurrencyFailureException _, final OptimisticLockException _ ->
                     localized(CustomErrorType.CONFLICT, "error.conflict", environment);
             case final IllegalStateException e when e.getMessage() != null && e.getMessage().startsWith(SPEXREGISTER_UNREACHABLE) ->
                     localized(CustomErrorType.SPEXREGISTER_UNAVAILABLE, "error.spexregister.unavailable", environment);
@@ -106,9 +108,10 @@ public class GlobalExceptionResolver extends DataFetcherExceptionResolverAdapter
         };
     }
 
-    private GraphQLError localized(final ErrorClassification type, final String code, final DataFetchingEnvironment environment) {
+    private GraphQLError localized(final ErrorClassification type, final String code, final DataFetchingEnvironment environment,
+                                   final Object... arguments) {
         final Locale locale = environment.getLocale() != null && Locale.ENGLISH.getLanguage().equals(environment.getLocale().getLanguage()) ? Locale.ENGLISH : SWEDISH;
 
-        return error(type, messageSource.getMessage(code, null, code, locale), environment);
+        return error(type, messageSource.getMessage(code, arguments, code, locale), environment);
     }
 }

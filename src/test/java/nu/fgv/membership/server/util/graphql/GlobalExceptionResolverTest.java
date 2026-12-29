@@ -99,4 +99,19 @@ class GlobalExceptionResolverTest {
         assertThat(refused.getErrorType()).isEqualTo(ErrorType.BAD_REQUEST);
         assertThat(refused.getMessage()).contains("godtog inte").doesNotContain("går inte att nå").doesNotContain("already exists");
     }
+
+    @Test
+    void something_that_is_not_possible_now_is_said_in_the_callers_language() {
+        final RefusedException refusal = new RefusedException("error.request.under-way", "FGV27K7QX");
+
+        assertThat(resolve(refusal, Locale.ENGLISH).getErrorType()).isEqualTo(ErrorType.BAD_REQUEST);
+        assertThat(resolve(refusal, Locale.ENGLISH).getMessage()).startsWith("There is already a payment").contains("(FGV27K7QX)");
+        assertThat(resolve(refusal, Locale.forLanguageTag("sv")).getMessage()).startsWith("Det finns redan en betalning").contains("(FGV27K7QX)");
+        assertThat(resolve(new RefusedException("error.request.other", "FGV27K7QX"), Locale.ENGLISH).getMessage()).contains("somebody else's payment");
+    }
+
+    @Test
+    void two_changes_at_once_are_a_conflict() {
+        assertThat(resolve(new org.springframework.dao.CannotAcquireLockException("Deadlock found"), Locale.ENGLISH).getErrorType()).isEqualTo(CustomErrorType.CONFLICT);
+    }
 }
