@@ -19,13 +19,3 @@ updates:
       github-actions:
         patterns:
           - "*"
-
-  - package-ecosystem: "docker"
-    directory: "/"
-    schedule:
-      interval: "weekly"
-    groups:
-      docker-minor-patch:
-        update-types:
-          - "minor"
-          - "patch"
