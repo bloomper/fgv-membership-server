@@ -317,6 +317,19 @@ public abstract class AbstractIntegrationTest {
         }
     }
 
+    /**
+     * The language a user has chosen, as the registration and the account console store it.
+     */
+    protected static void setLanguage(final String email, final String language) {
+        try (Keycloak admin = KEYCLOAK.getKeycloakAdminClient()) {
+            final var user = admin.realm(REALM).users().get(userId(email));
+            final UserRepresentation representation = user.toRepresentation();
+
+            representation.singleAttribute("locale", language);
+            user.update(representation);
+        }
+    }
+
     protected static boolean userExists(final String email) {
         try (Keycloak admin = KEYCLOAK.getKeycloakAdminClient()) {
             return !admin.realm(REALM).users().searchByEmail(email, true).isEmpty();

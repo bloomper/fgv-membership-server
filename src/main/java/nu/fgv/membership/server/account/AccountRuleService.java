@@ -339,7 +339,8 @@ public class AccountRuleService {
             }
 
             final Optional<Spexare> contact = contacts.of(unpaid.holder()).filter(c -> c.email() != null && !c.email().isBlank())
-                    .or(() -> Optional.of(new Spexare(unpaid.user().id(), "", "", unpaid.user().email())));
+                    .or(() -> Optional.of(new Spexare(unpaid.user().id(), "", "", unpaid.user().email())))
+                    .map(c -> c.withLanguage(unpaid.user().locale()));
 
             return notice.send(payments.get(SYSTEM, request.get().getId(), true), webUrl + "/pay/" + links.create(request.get()), contact.get());
         } catch (final RuntimeException e) {
