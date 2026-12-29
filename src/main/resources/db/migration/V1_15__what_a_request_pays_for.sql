@@ -4,7 +4,7 @@ ALTER TABLE payment_request_membership
     ADD COLUMN lifetime BOOLEAN NOT NULL DEFAULT FALSE;
 
 -- Requests made before this are taken to pay for what their membership says now. Two that can both still be paid and share
--- a membership are left as they are, for the treasurer to cancel the wrong one (product spec 5.4 has the query).
+-- a membership are left as they are, for the treasurer to cancel the wrong one (the README has the query that finds them).
 UPDATE payment_request_membership p JOIN membership m ON m.id = p.membership_id
 SET p.lifetime = m.lifetime;
 
