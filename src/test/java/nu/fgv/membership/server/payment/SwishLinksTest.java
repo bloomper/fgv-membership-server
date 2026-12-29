@@ -55,7 +55,7 @@ class SwishLinksTest {
     @Test
     void aQrCodeIsFetchedOnceForTheSameAmountAndReference() {
         final com.github.tomakehurst.wiremock.WireMockServer server = new com.github.tomakehurst.wiremock.WireMockServer(
-                com.github.tomakehurst.wiremock.core.WireMockConfiguration.options().dynamicPort());
+                com.github.tomakehurst.wiremock.core.WireMockConfiguration.options().bindAddress("127.0.0.1").dynamicPort());
 
         server.start();
         try {
@@ -80,7 +80,7 @@ class SwishLinksTest {
     @Test
     void aFailureIsNotKept() {
         final com.github.tomakehurst.wiremock.WireMockServer server = new com.github.tomakehurst.wiremock.WireMockServer(
-                com.github.tomakehurst.wiremock.core.WireMockConfiguration.options().dynamicPort());
+                com.github.tomakehurst.wiremock.core.WireMockConfiguration.options().bindAddress("127.0.0.1").dynamicPort());
 
         server.start();
         try {

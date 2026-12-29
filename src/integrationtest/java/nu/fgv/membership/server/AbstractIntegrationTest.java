@@ -77,7 +77,7 @@ public abstract class AbstractIntegrationTest {
     protected static final String MCP_PATH = "/api/mcp";
     protected static final String REALM = "fgv";
     protected static final String SPEXARE_ID = "0197d6a0-0000-7000-8000-000000000001";
-    protected static final WireMockServer SPEXREGISTER = new WireMockServer(options().dynamicPort());
+    protected static final WireMockServer SPEXREGISTER = new WireMockServer(options().bindAddress("127.0.0.1").dynamicPort());
     protected static final GreenMail MAIL = new GreenMail(new ServerSetup(freePort(), "0.0.0.0", ServerSetup.PROTOCOL_SMTP));
 
     private static int freePort() {
