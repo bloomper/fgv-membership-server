@@ -23,8 +23,6 @@ import nu.fgv.membership.server.access.ApplicationCatalog;
 import nu.fgv.membership.server.admin.AccountUser.UserStatus;
 import nu.fgv.membership.server.config.MembershipProperties;
 import nu.fgv.membership.server.keycloak.KeycloakAdmin;
-import nu.fgv.membership.server.keycloak.KeycloakUser;
-import nu.fgv.membership.server.mail.Mailer;
 import nu.fgv.membership.server.registration.RegistrationService;
 import org.jspecify.annotations.Nullable;
 import org.springframework.graphql.data.method.annotation.Argument;
@@ -111,11 +109,8 @@ public class UserAdminGraphqlApi {
     }
 
     @MutationMapping
-    public AccountUser updateUser(@Argument final String id, @Argument final UserInput input) {
-        final KeycloakUser user = keycloak.findUser(id).orElseThrow(() -> new IllegalArgumentException("Unknown user " + id));
-
-        keycloak.updateUser(id, input.firstName(), input.lastName(), input.email(),
-                input.locale() == null ? Mailer.localeOf(user.locale()).getLanguage() : input.locale());
+    public AccountUser updateUser(@AuthenticationPrincipal final Jwt actor, @Argument final String id, @Argument final UserInput input) {
+        users.update(actor.getSubject(), id, input.firstName(), input.lastName(), input.email(), input.locale());
         return users.get(id);
     }
 
@@ -137,7 +132,7 @@ public class UserAdminGraphqlApi {
         return true;
     }
 
-    public record UserInput(String firstName, String lastName, String email, String locale) {
+    public record UserInput(String firstName, String lastName, String email, @Nullable String locale) {
     }
 
     public record ApplicationInfo(String clientId, String name, String url, List<String> ladder,

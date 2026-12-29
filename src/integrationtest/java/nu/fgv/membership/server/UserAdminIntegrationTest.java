@@ -111,4 +111,96 @@ class UserAdminIntegrationTest extends AbstractIntegrationTest {
         graphQl(userToken(ADMIN)).document("{ applications { clientId ladder } }").execute().errors().verify()
                 .path("applications[?(@.clientId == 'fgv-membership')].ladder[*]").entityList(String.class).containsExactly("USER", "BOARD", "TREASURER", "ADMIN");
     }
+
+    private static final String UPDATE = "mutation($id: ID!, $input: UserInput!) { updateUser(id: $id, input: $input) { email firstName locale emailVerified status } }";
+
+    private static java.util.Map<String, Object> input(final String firstName, final String email, final String locale) {
+        return java.util.Map.of("firstName", firstName, "lastName", "Test", "email", email, "locale", locale);
+    }
+
+    private List<String> edits() {
+        return jdbcClient.sql("SELECT detail FROM audit_entry WHERE action = 'USER_EDITED' ORDER BY pk").query(String.class).list();
+    }
+
+    @Test
+    void aNameAndLanguageAreChangedWithoutTouchingTheAddressAndIsAuditedWithoutThem() {
+        final String id = createUser("namn@membership.test", "Gammalt", List.of());
+
+        setAttribute("namn@membership.test", "legacy", "kept");
+        graphQl(userToken(ADMIN)).document(UPDATE).variable("id", id).variable("input", input(" Nytt ", "Namn@membership.test", "en")).execute().errors().verify()
+                .path("updateUser.firstName").entity(String.class).isEqualTo("Nytt")
+                .path("updateUser.locale").entity(String.class).isEqualTo("en")
+                .path("updateUser.emailVerified").entity(Boolean.class).isEqualTo(true);
+
+        assertThat(edits()).containsExactly("name, language en");
+        assertThat(attribute("namn@membership.test", "legacy")).isEqualTo("kept");
+
+        // Saving the same again changes nothing and is not written down
+        graphQl(userToken(ADMIN)).document(UPDATE).variable("id", id).variable("input", input("Nytt", "namn@membership.test", "en")).execute().errors().verify();
+        assertThat(edits()).hasSize(1);
+    }
+
+    @Test
+    void aNewAddressIsUnverifiedUntilItsOwnerFollowsTheLinkSentThere() throws Exception {
+        final String id = createUser("gammal@membership.test", "Flytt", List.of());
+
+        graphQl(userToken(ADMIN)).document(UPDATE).variable("id", id).variable("input", input("Flytt", "ny@membership.test", "sv")).execute().errors().verify()
+                .path("updateUser.email").entity(String.class).isEqualTo("ny@membership.test")
+                .path("updateUser.emailVerified").entity(Boolean.class).isEqualTo(false)
+                .path("updateUser.status").entity(String.class).isEqualTo("UNVERIFIED");
+        assertThat(edits()).containsExactly("email address, language sv");
+        assertThat(userExists("gammal@membership.test")).isFalse();
+
+        final String first = tokenIn(body(mailTo("ny@membership.test")));
+
+        // Sent again, the first link stops working
+        MAIL.purgeEmailFromAllMailboxes();
+        graphQl(userToken(ADMIN)).document("mutation($id: ID!) { resendVerification(id: $id) }").variable("id", id).execute().errors().verify();
+
+        final String again = body(mailTo("ny@membership.test"));
+
+        assertThat(again).contains("samma lösenord");
+        verify(first).expectStatus().isBadRequest();
+        verify(tokenIn(again)).expectStatus().isOk();
+        graphQl(userToken(ADMIN)).document("query($id: ID!) { user(id: $id) { emailVerified status } }").variable("id", id).execute().errors().verify()
+                .path("user.emailVerified").entity(Boolean.class).isEqualTo(true).path("user.status").entity(String.class).isEqualTo("ACTIVE");
+    }
+
+    @Test
+    void anAddressThatIsTakenOrNotValidIsRefusedAndNothingIsChanged() {
+        final String id = createUser("kvar@membership.test", "Kvar", List.of());
+
+        graphQl(userToken(ADMIN)).document(UPDATE).variable("id", id).variable("input", input("Annat", MEMBER, "sv")).execute().errors()
+                .satisfy(errors -> assertThat(errors).singleElement().satisfies(error -> assertThat(error.getMessage()).contains("Det finns redan ett konto")));
+        graphQl(userToken(ADMIN)).document(UPDATE).variable("id", id).variable("input", input("Annat", "inte en adress", "sv")).execute().errors()
+                .satisfy(errors -> assertThat(errors).hasSize(1));
+        graphQl(userToken(ADMIN)).document(UPDATE).variable("id", id).variable("input", input(" ", "kvar@membership.test", "sv")).execute().errors()
+                .satisfy(errors -> assertThat(errors).hasSize(1));
+        graphQl(userToken(ADMIN)).document(UPDATE).variable("id", id).variable("input", input("Kvar", "kvar@membership.test", "de")).execute().errors()
+                .satisfy(errors -> assertThat(errors).hasSize(1));
+        assertThat(userExists("kvar@membership.test")).isTrue();
+        assertThat(edits()).isEmpty();
+    }
+
+    @Test
+    void onlyAnAdministratorMayEditAUser() {
+        final String id = userId(MEMBER);
+
+        for (final String who : List.of(MEMBER, BOARD, TREASURER)) {
+            graphQl(userToken(who)).document(UPDATE).variable("id", id).variable("input", input("Hacker", "hacker@membership.test", "sv")).execute().errors()
+                    .satisfy(errors -> assertThat(errors).singleElement().satisfies(error -> assertThat(error.getExtensions()).containsEntry("classification", "FORBIDDEN")));
+        }
+        assertThat(userExists(MEMBER)).isTrue();
+    }
+
+    private org.springframework.test.web.reactive.server.WebTestClient.ResponseSpec verify(final String token) {
+        return http().post().uri("/api/registration/verify").header("Content-Type", "application/json").bodyValue("{\"token\":\"" + token + "\"}").exchange();
+    }
+
+    private static String tokenIn(final String body) {
+        final var token = java.util.regex.Pattern.compile("verify\\?token=([A-Za-z0-9_-]+)&change=true").matcher(body);
+
+        assertThat(token.find()).isTrue();
+        return token.group(1);
+    }
 }

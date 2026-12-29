@@ -321,12 +321,22 @@ public abstract class AbstractIntegrationTest {
      * The language a user has chosen, as the registration and the account console store it.
      */
     protected static void setLanguage(final String email, final String language) {
+        setAttribute(email, "locale", language);
+    }
+
+    protected static void setAttribute(final String email, final String name, final String value) {
         try (Keycloak admin = KEYCLOAK.getKeycloakAdminClient()) {
             final var user = admin.realm(REALM).users().get(userId(email));
             final UserRepresentation representation = user.toRepresentation();
 
-            representation.singleAttribute("locale", language);
+            representation.singleAttribute(name, value);
             user.update(representation);
+        }
+    }
+
+    protected static String attribute(final String email, final String name) {
+        try (Keycloak admin = KEYCLOAK.getKeycloakAdminClient()) {
+            return admin.realm(REALM).users().get(userId(email)).toRepresentation().firstAttribute(name);
         }
     }
 

@@ -23,6 +23,7 @@ import nu.fgv.membership.server.mail.AccessMails;
 import nu.fgv.membership.server.mail.Mailer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.mail.MailException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -92,7 +93,7 @@ public class RegistrationService {
 
         try {
             keycloak.joinGroup(id, properties.keycloak().pendingGroup());
-            sendVerification(id, email, language, request.message() == null ? null : request.message().strip(), null);
+            mailLink(email, language, issue(id, false, request.message() == null ? null : request.message().strip(), null));
         } catch (final RuntimeException e) {
             log.error("Registration of a new user failed, removing user {}", id, e);
             keycloak.deleteUser(id);
@@ -101,7 +102,8 @@ public class RegistrationService {
     }
 
     /**
-     * Sends a new verification link to a user who has not verified their address.
+     * Sends a new verification link to a user who has not verified their address, or not the new one that an administrator
+     * gave the account.
      */
     @Transactional
     public void resendVerification(final String userId) {
@@ -113,11 +115,56 @@ public class RegistrationService {
 
         final Registration existing = registrations.findFirstByKeycloakUserIdOrderByCreatedAtDesc(userId).orElse(null);
 
-        sendVerification(userId, user.email(), user.locale(), existing == null ? null : existing.getMessage(), existing);
+        mailLink(user.email(), user.locale(), issue(userId, existing != null && existing.isVerified(), existing == null ? null : existing.getMessage(), existing));
     }
 
     /**
-     * Verifies the address the link was sent to, tells the administrators and sends the user on to set a password.
+     * Before an account gets a new address from an administrator: a link that was sent to the old one stops working, so
+     * that it cannot confirm the new one.
+     *
+     * @param wasVerified whether the account had confirmed its address; it then only confirms the new one, and otherwise
+     *                    goes through the rest of the registration, with a password to choose, as if it had been right from
+     *                    the start
+     * @return the link to send to the new address with {@link #sendNewAddressLink}
+     */
+    @Transactional
+    public Link newAddressLink(final String userId, final boolean wasVerified) {
+        final Registration existing = registrations.findFirstByKeycloakUserIdOrderByCreatedAtDesc(userId).orElse(null);
+
+        if (existing != null && !existing.isVerified()) {
+            if (wasVerified) {
+                // The login service had the address confirmed itself; the link that was sent here is not needed any more
+                existing.markVerified();
+            } else {
+                existing.startOver(clock.instant());
+            }
+        }
+        return issue(userId, wasVerified || existing != null && existing.isVerified(), existing == null ? null : existing.getMessage(), existing);
+    }
+
+    /**
+     * Mails the link to the new address. The address has been changed already, so a failure is only logged: until it is
+     * confirmed the address counts as unverified, and the administrator can send the link again.
+     */
+    public void sendNewAddressLink(final String email, final String language, final Link link) {
+        try {
+            mailLink(email, language, link);
+        } catch (final MailException e) {
+            log.error("Could not send the link that confirms a new address", e);
+        }
+    }
+
+    /**
+     * A link that confirms an address; its token is not stored.
+     *
+     * @param newAddress whether it only confirms a new address of an account that was there already
+     */
+    public record Link(String token, boolean newAddress) {
+    }
+
+    /**
+     * Verifies the address the link was sent to, tells the administrators and sends the user on to set a password. An
+     * account that got a new address has its password, and the administrators know of it.
      *
      * @return whether the token was valid
      */
@@ -141,6 +188,9 @@ public class RegistrationService {
 
         registration.markVerified();
         keycloak.setEmailVerified(user.get().id(), true);
+        if (registration.isNewAddress()) {
+            return true;
+        }
         keycloak.sendSetPasswordEmail(user.get().id(), "fgv-membership", null, SET_PASSWORD_LIFESPAN);
         // Only an account that waits for approval needs the administrators: one approved already (e.g. migrated from
         // Spexregister) just confirms its address
@@ -152,7 +202,8 @@ public class RegistrationService {
     }
 
     /**
-     * Removes accounts that were registered but never verified, and registrations that are old enough to forget.
+     * Removes accounts that were registered but never verified, and registrations that are old enough to forget. An account
+     * that has been approved, or that confirmed an address once, stays: only its link is forgotten.
      *
      * @return the number of accounts removed
      */
@@ -163,7 +214,8 @@ public class RegistrationService {
         for (final Registration registration : registrations.findByVerifiedAtIsNullAndCreatedAtBefore(clock.instant().minus(properties.registration().unverifiedExpiry()))) {
             final Optional<KeycloakUser> user = keycloak.findUser(registration.getKeycloakUserId());
 
-            if (user.isPresent() && !user.get().emailVerified()) {
+            if (user.isPresent() && !user.get().emailVerified() && !registration.isNewAddress()
+                    && keycloak.isMemberOfGroup(user.get().id(), properties.keycloak().pendingGroup())) {
                 keycloak.deleteUser(user.get().id());
                 removed++;
             }
@@ -173,7 +225,11 @@ public class RegistrationService {
         return removed;
     }
 
-    private void sendVerification(final String userId, final String email, final String language, final String message, final Registration existing) {
+    /**
+     * @param newAddress whether the account has confirmed an address before
+     * @param existing   the account's latest registration, if any: its link is replaced unless it was followed already
+     */
+    private Link issue(final String userId, final boolean newAddress, final String message, final Registration existing) {
         final byte[] bytes = new byte[32];
 
         random.nextBytes(bytes);
@@ -181,16 +237,20 @@ public class RegistrationService {
         final String token = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
         final var expires = clock.instant().plus(properties.registration().tokenValidity());
 
-        if (existing == null) {
-            registrations.save(new Registration(userId, hash(token), expires, message));
-        } else {
+        if (existing != null && !existing.isVerified()) {
             existing.renew(hash(token), expires);
+            return new Link(token, existing.isNewAddress());
         }
+        registrations.save(newAddress ? Registration.forNewAddress(userId, hash(token), expires, message) : new Registration(userId, hash(token), expires, message));
+        return new Link(token, newAddress);
+    }
 
+    private void mailLink(final String email, final String language, final Link link) {
         final Locale locale = Mailer.localeOf(language);
+        final String mail = link.newAddress() ? "mail.new-address" : "mail.verify";
 
-        mailer.send(email, mailer.text(locale, "mail.verify.subject"),
-                mailer.text(locale, "mail.verify.body", properties.webUrl() + "/register/verify?token=" + token,
+        mailer.send(email, mailer.text(locale, mail + ".subject"),
+                mailer.text(locale, mail + ".body", properties.webUrl() + "/register/verify?token=" + link.token() + (link.newAddress() ? "&change=true" : ""),
                         properties.registration().tokenValidity().toHours()));
     }
 

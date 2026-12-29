@@ -28,6 +28,10 @@ type Mutation {
     setApplicationAccess(userId: ID!, clientId: String!, role: String, notify: Boolean = true): ApplicationAccess!
     "Deletes an account that waits for approval. With notify the user is told by email, with the optional message."
     rejectUser(id: ID!, message: String, notify: Boolean = true): Boolean!
+    """
+    Changes a user's name, email address (also the username) and language. A new address is unverified until its owner follows
+    the link that is emailed there. Refused when another account has the address.
+    """
     updateUser(id: ID!, input: UserInput!): AccountUser!
     resendVerification(id: ID!): Boolean!
     sendSetPasswordEmail(id: ID!): Boolean!
@@ -38,6 +42,7 @@ input UserInput {
     firstName: String!
     lastName: String!
     email: String!
+    "sv or en; left as it is when null"
     locale: String
 }
 
