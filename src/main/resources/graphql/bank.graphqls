@@ -29,7 +29,10 @@ extend type Mutation {
     matchTransaction(id: ID!, requestIds: [ID!]!): BankTransaction!
     "TREASURER. Not a membership payment: its text and payer are deleted."
     dismissTransaction(id: ID!): BankTransaction!
-    "TREASURER. Takes a payment back, in the year it was recorded. Refused while there are refunds of it."
+    """
+    TREASURER. Takes a payment back, in the year it was recorded. Refused while there are refunds of it. A bank transaction that
+    it came from or was linked to is unmatched again, unless it pays for another request too.
+    """
     undoPayment(id: ID!): Boolean!
     "ADMIN. Creates a bank format, or changes one when id is given."
     bankFormatSave(input: BankFormatInput!): BankFormat!
@@ -78,6 +81,8 @@ type BankTransaction {
     payer: String
     status: TransactionStatus!
     fileName: String
+    "When a payment it was matched to was undone; null when that has not happened since it was imported or last matched"
+    releasedAt: String
 }
 
 type TransactionSuggestion {

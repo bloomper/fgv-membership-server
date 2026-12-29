@@ -46,6 +46,13 @@ public interface PaymentRequestRepository extends JpaRepository<PaymentRequest, 
     Optional<PaymentRequest> findLockedByPk(@org.springframework.data.repository.query.Param("pk") Long pk);
 
     /**
+     * As {@link #findLockedById}, by one of its payments.
+     */
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @org.springframework.data.jpa.repository.Query("select r from PaymentRequest r where r.pk = (select p.requestPk from Payment p where p.id = :paymentId)")
+    Optional<PaymentRequest> findLockedByPaymentId(@org.springframework.data.repository.query.Param("paymentId") String paymentId);
+
+    /**
      * As {@link #findLockedById}, by the reference in a bank transaction.
      */
     @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)

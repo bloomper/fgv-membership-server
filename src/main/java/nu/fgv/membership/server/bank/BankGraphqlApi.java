@@ -57,7 +57,7 @@ public class BankGraphqlApi {
     }
 
     public record TransactionView(String id, String bookedOn, int amount, String text, String payer, String status,
-                                  String fileName) {
+                                  String fileName, String releasedAt) {
     }
 
     public record FormatInput(String id, String name, String charset, String delimiter, int headerLines, int dateColumn,
@@ -126,9 +126,12 @@ public class BankGraphqlApi {
     @MutationMapping
     @PreAuthorize(TREASURER)
     public boolean undoPayment(@AuthenticationPrincipal final Jwt caller, @Argument final String id) {
-        final var view = payments.undoPayment(id);
+        final BankService.Undone undone = bank.undoPayment(id);
 
-        audit.log(caller.getSubject(), "PAYMENT_UNDONE", view.reference(), id);
+        audit.log(caller.getSubject(), "PAYMENT_UNDONE", undone.request().reference(), id);
+        if (undone.transaction() != null) {
+            audit.log(caller.getSubject(), "TRANSACTION_RELEASED", undone.transaction().getId(), "was matched to " + undone.request().reference());
+        }
         return true;
     }
 
@@ -155,7 +158,8 @@ public class BankGraphqlApi {
     }
 
     private static TransactionView view(final BankTransaction t) {
-        return new TransactionView(t.getId(), t.getBookedOn().toString(), t.kronor(), t.getText(), t.getPayer(), t.getStatus().name(), t.getFileName());
+        return new TransactionView(t.getId(), t.getBookedOn().toString(), t.kronor(), t.getText(), t.getPayer(), t.getStatus().name(), t.getFileName(),
+                t.getReleasedAt() == null ? null : t.getReleasedAt().toString());
     }
 
     private static FormatView view(final BankFormat f) {

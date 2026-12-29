@@ -24,6 +24,7 @@ import nu.fgv.membership.server.membership.MembershipService;
 import nu.fgv.membership.server.membership.MembershipStatus;
 import nu.fgv.membership.server.util.graphql.RefusedException;
 import org.jspecify.annotations.Nullable;
+import org.springframework.dao.ConcurrencyFailureException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -36,6 +37,7 @@ import java.time.ZoneId;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
@@ -591,17 +593,23 @@ public class PaymentService {
     /**
      * Takes a recorded payment back, until the end of the year it was recorded. The request is open or reported again and
      * its memberships do not count, unless they were granted or are paid for by another request too. A payment that was
-     * refunded stays: the refund has to be undone first.
+     * refunded stays: the refund has to be undone first. The bank transaction it came from is the caller's to release
+     * ({@code BankService}), which has locked it.
+     *
+     * @param transactionPk the transaction the caller locked, or null when the payment has none
      */
     @Transactional
-    public PaymentView undoPayment(final String paymentId) {
+    public PaymentView undoPayment(final String paymentId, final @Nullable Long transactionPk) {
+        // Locked first: what is read about it after that is as another change left it
+        final PaymentRequest request = requests.findLockedByPaymentId(paymentId).orElseThrow(() -> new IllegalArgumentException("Unknown payment " + paymentId));
         final Payment payment = payments.findById(paymentId).orElseThrow(() -> new IllegalArgumentException("Unknown payment " + paymentId));
 
         if (payment.getRecordedAt().atZone(ZONE).getYear() != clock.instant().atZone(ZONE).getYear()) {
             throw new IllegalStateException("A payment can only be undone in the year it was recorded");
         }
-
-        final PaymentRequest request = requests.findLockedByPk(payment.getRequestPk()).orElseThrow();
+        if (!Objects.equals(payment.getTransactionPk(), transactionPk)) {
+            throw new ConcurrencyFailureException("The payment was linked to a bank transaction meanwhile");
+        }
         if (!refunds.findByRequestPk(request.getPk()).isEmpty()) {
             throw new RefusedException("error.payment.refunded", request.getReference());
         }
@@ -617,6 +625,22 @@ public class PaymentService {
                             ? MembershipStatus.REPORTED : MembershipStatus.PENDING, null, null));
         }
         return view(request, null);
+    }
+
+    /**
+     * @return the bank transaction a payment came from or was linked to, if any
+     */
+    @Transactional(readOnly = true)
+    public java.util.Optional<Long> transactionOf(final String paymentId) {
+        return payments.findTransactionPkById(paymentId);
+    }
+
+    /**
+     * @return whether any payment came from the bank transaction or is linked to it
+     */
+    @Transactional(readOnly = true)
+    public boolean isPaying(final Long transactionPk) {
+        return payments.existsByTransactionPk(transactionPk);
     }
 
     /**

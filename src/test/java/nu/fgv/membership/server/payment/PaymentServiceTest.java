@@ -293,9 +293,9 @@ class PaymentServiceTest {
 
         when(payments.findById(payment.getId())).thenReturn(Optional.of(payment));
         org.mockito.Mockito.doAnswer(call -> paid.remove(call.<Payment>getArgument(0))).when(payments).delete(any(Payment.class));
-        when(requests.findLockedByPk(payment.getRequestPk())).thenReturn(Optional.of(stored.get(made.id())));
+        when(requests.findLockedByPaymentId(payment.getId())).thenReturn(Optional.of(stored.get(made.id())));
 
-        final PaymentView undone = service.undoPayment(payment.getId());
+        final PaymentView undone = service.undoPayment(payment.getId(), null);
 
         assertThat(undone.status()).isEqualTo(PaymentStatus.REPORTED);
         assertThat(undone.paid()).isZero();
@@ -569,9 +569,9 @@ class PaymentServiceTest {
 
         when(payments.findById(payment.getId())).thenReturn(Optional.of(payment));
         org.mockito.Mockito.doAnswer(call -> paid.remove(call.<Payment>getArgument(0))).when(payments).delete(any(Payment.class));
-        when(requests.findLockedByPk(payment.getRequestPk())).thenReturn(Optional.of(stored.get(made.id())));
+        when(requests.findLockedByPaymentId(payment.getId())).thenReturn(Optional.of(stored.get(made.id())));
 
-        assertThat(service.undoPayment(payment.getId()).memberships()).extracting(PaymentView.Item::status).containsOnly("PENDING");
+        assertThat(service.undoPayment(payment.getId(), null).memberships()).extracting(PaymentView.Item::status).containsOnly("PENDING");
     }
 
     @Test

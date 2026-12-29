@@ -28,5 +28,13 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
 
     java.util.Optional<Payment> findById(String id);
 
+    /**
+     * @return the bank transaction a payment came from or was linked to, by its primary key
+     */
+    @org.springframework.data.jpa.repository.Query("select p.transactionPk from Payment p where p.id = :id")
+    java.util.Optional<Long> findTransactionPkById(@org.springframework.data.repository.query.Param("id") String id);
+
+    boolean existsByTransactionPk(Long transactionPk);
+
     java.util.List<Payment> findByRecordedAtGreaterThanEqualAndRecordedAtLessThanOrderByRecordedAtDesc(java.time.Instant from, java.time.Instant before);
 }

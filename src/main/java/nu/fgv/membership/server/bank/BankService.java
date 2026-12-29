@@ -21,9 +21,12 @@ import nu.fgv.membership.server.payment.PaymentRequest;
 import nu.fgv.membership.server.payment.PaymentRequestRepository;
 import nu.fgv.membership.server.payment.PaymentService;
 import nu.fgv.membership.server.payment.PaymentStatus;
+import nu.fgv.membership.server.payment.PaymentView;
 import nu.fgv.membership.server.payment.Spexare;
 import nu.fgv.membership.server.payment.SpexregisterClient;
+import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.nio.charset.StandardCharsets;
@@ -228,6 +231,35 @@ public class BankService {
     }
 
     /**
+     * @param request     the request the payment was for, as it is now
+     * @param transaction the bank transaction that can be matched again, or null when there was none or it pays for something
+     *                    else too
+     */
+    public record Undone(PaymentView request, @Nullable BankTransaction transaction) {
+    }
+
+    /**
+     * Takes a payment back (see {@link PaymentService#undoPayment}). When it came from a bank transaction, or was linked to
+     * one, and no other payment does, the transaction is among the unmatched ones again. It is not matched by its reference
+     * once more: that is only done with a transaction that is new, and an import still recognises this one.
+     *
+     * <p>The transaction is locked before the request, as when matching. What is read after the locks has to be as the one
+     * who held them left it, which is why each read sees what is committed by then.
+     */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public Undone undoPayment(final String paymentId) {
+        final Long transactionPk = payments.transactionOf(paymentId).orElse(null);
+        final BankTransaction transaction = transactionPk == null ? null : transactions.findLockedByPk(transactionPk).orElseThrow();
+        final PaymentView request = payments.undoPayment(paymentId, transactionPk);
+
+        if (transaction == null || payments.isPaying(transactionPk)) {
+            return new Undone(request, null);
+        }
+        transaction.release(clock.instant());
+        return new Undone(request, transaction);
+    }
+
+    /**
      * Not a membership payment: its content is deleted at once.
      */
     @Transactional
@@ -247,14 +279,14 @@ public class BankService {
     }
 
     /**
-     * Removes what is kept longer than it should be: unmatched transactions after 90 days, and dismissed ones' fingerprints
+     * Removes what is kept longer than it should be: transactions that have been unmatched for 90 days, and dismissed ones' fingerprints
      * after a year. The treasurer is not left with bank texts nobody needs.
      *
      * @return how many were removed
      */
     @Transactional
     public int removeOld() {
-        final List<BankTransaction> unmatched = transactions.findByStatusAndImportedAtBefore(TransactionStatus.UNMATCHED, clock.instant().minus(UNMATCHED_KEPT));
+        final List<BankTransaction> unmatched = transactions.findUnmatchedSinceBefore(clock.instant().minus(UNMATCHED_KEPT));
         final List<BankTransaction> dismissed = transactions.findByStatusAndDismissedAtBefore(TransactionStatus.DISMISSED, clock.instant().minus(DISMISSED_KEPT));
 
         transactions.deleteAll(unmatched);
